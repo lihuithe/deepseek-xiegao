@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>小黑写稿</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script src="./ui.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <img class="brand" src="mark.svg" alt="" /><strong>小黑写稿</strong>
+      <div class="spacer"></div>
+      <span id="auth" class="status">检查登录状态</span>
+      <button id="logout" class="secondary" hidden>退出登录</button>
+      <button id="login" class="primary compact"><i data-icon="login"></i>登录 DeepSeek</button>
+    </header>
+    <main>
+      <aside>
+        <div class="form">
+          <section>
+            <div class="label"><label for="title">视频标题</label><span id="episode"></span></div>
+            <div class="titlebox">
+              <textarea id="title" rows="2" placeholder="输入本期视频标题…" maxlength="300"></textarea>
+            </div>
+            <div class="projectbar">
+              <span id="reserved" hidden>已创建</span>
+              <button id="reserve" class="link" disabled>
+                <i data-icon="addFolder"></i><span id="reserveText">立即创建项目文件夹</span>
+              </button>
+            </div>
+          </section>
+          <section class="template">
+            <div class="label">
+              <label for="template">提示词模板</label>
+              <div class="tools">
+                <button id="insert" class="link"><i data-icon="braces"></i>插入标题</button>
+                <span class="divider"></span>
+                <button id="reset" title="恢复默认提示词" aria-label="恢复默认提示词">
+                  <i data-icon="reset"></i>
+                </button>
+              </div>
+            </div>
+            <textarea
+              id="template"
+              spellcheck="false"
+              placeholder="输入提示词，使用 {{标题}} 代入视频标题"
+            ></textarea>
+          </section>
+          <section>
+            <div class="label">Skill 文件</div>
+            <button class="picker" id="skill">
+              <span class="fileicon"><i data-icon="file"></i></span>
+              <span class="desc"><span id="filename"></span><small id="filesize"></small></span>
+              <span class="change">更换</span>
+            </button>
+          </section>
+          <section>
+            <div class="label">工作目录</div>
+            <button class="picker" id="root">
+              <span class="foldericon"><i data-icon="folder"></i></span>
+              <span id="rootpath"></span>
+              <span class="change">更换</span>
+            </button>
+          </section>
+        </div>
+        <div class="actions">
+          <div id="message" role="status" hidden></div>
+          <button class="primary" id="generate" disabled><i data-icon="spark"></i>生成口播文稿</button>
+          <button class="primary" id="retry" hidden>重新保存文稿</button>
+          <button class="cancel" id="cancel" hidden>取消任务</button>
+        </div>
+      </aside>
+      <div class="workspace">
+        <nav>
+          <button data-tab="preview" class="active"><i data-icon="paper"></i>文稿预览</button>
+          <button data-tab="history"><i data-icon="history"></i>历史文稿</button>
+          <button data-tab="web"><i data-icon="globe"></i>DeepSeek 网页</button>
+          <div class="spacer"></div>
+          <button id="refresh" title="重新加载" aria-label="重新加载" hidden>
+            <i data-icon="refresh"></i>
+          </button>
+        </nav>
+        <div class="stage">
+          <section id="preview">
+            <div class="empty" id="empty">
+              <img src="draft.svg" alt="" />
+              <h2>准备好写下一篇了吗？</h2>
+              <p id="hint">填写视频标题，生成的口播文稿会显示在这里。</p>
+            </div>
+            <div id="document" hidden>
+              <div class="docbar">
+                <div>
+                  <h2 id="docTitle"></h2>
+                  <small id="count"></small>
+                </div>
+                <button id="save" class="primary compact" title="保存到原文件 (⌘S)" disabled>
+                  <i data-icon="save"></i>保存
+                </button>
+                <button id="copy" class="secondary"><i data-icon="copy"></i>复制全文</button>
+                <button id="reveal" class="secondary"><i data-icon="folder"></i>定位文件</button>
+              </div>
+              <textarea
+                id="content"
+                aria-label="口播文稿（可直接编辑）"
+                spellcheck="false"
+                placeholder="在此编辑 Markdown 文稿…"
+              ></textarea>
+            </div>
+          </section>
+          <section id="history" hidden>
+            <div class="search">
+              <i data-icon="search"></i><input id="search" placeholder="搜索标题或日期" type="search" />
+            </div>
+            <div id="list"></div>
+          </section>
+          <section id="web" hidden>
+            <div class="empty" id="disconnected">
+              <i data-icon="globe"></i>
+              <h2 id="webHint">请先登录 DeepSeek</h2>
+              <p>通过窗口右上角的按钮登录，登录后可在这里查看对话。</p>
+            </div>
+          </section>
+        </div>
+        <footer>
+          <div class="output">
+            <small id="outputLabel">预计保存位置</small>
+            <div id="destination"></div>
+          </div>
+          <button id="folder" class="secondary"><i data-icon="folder"></i>打开目录</button>
+        </footer>
+      </div>
+    </main>
+    <dialog id="confirm">
+      <h2>恢复默认提示词？</h2>
+      <p>当前模板内容将被替换。</p>
+      <form method="dialog">
+        <button class="secondary" value="cancel">取消</button
+        ><button class="primary compact" value="ok">恢复默认</button>
+      </form>
+    </dialog>
+    <dialog id="unsaved">
+      <h2>保存对文稿的修改？</h2>
+      <p>放弃修改后，未保存的内容将丢失。</p>
+      <form method="dialog">
+        <button class="secondary" value="cancel">取消</button>
+        <button class="secondary" value="discard">放弃修改</button>
+        <button class="primary compact" value="save">保存</button>
+      </form>
+    </dialog>
+    <dialog id="signout">
+      <h2>退出 DeepSeek 登录？</h2>
+      <p>这会清除此应用里的网页登录状态。文稿、提示词和工作目录设置都会保留。</p>
+      <form method="dialog">
+        <button class="secondary" value="cancel">取消</button
+        ><button class="primary compact" value="confirm">退出登录</button>
+      </form>
+    </dialog>
+  </body>
+</html>

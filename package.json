@@ -1,0 +1,41 @@
+{
+  "name": "deepseek-xiegao",
+  "productName": "小黑写稿",
+  "version": "1.0.0",
+  "description": "用 DeepSeek 网页版制作和归档口播文稿",
+  "author": "小黑写稿",
+  "private": true,
+  "main": "app/main.mjs",
+  "scripts": {
+    "dev": "electron .",
+    "start": "electron .",
+    "test": "node --test tests/*.test.mjs && npm run test:electron",
+    "test:electron": "electron tests/integration.mjs",
+    "build": "electron-builder --mac dir",
+    "dist": "electron-builder --mac zip"
+  },
+  "build": {
+    "appId": "com.xiaohei.deepseek-xiegao",
+    "files": [
+      "app/**",
+      "package.json"
+    ],
+    "extraResources": ["硬核李奥深度内容生产skill.md"],
+    "directories": {
+      "output": "release"
+    },
+    "mac": {
+      "icon": "assets/icon.icns",
+      "category": "public.app-category.productivity",
+      "identity": "-"
+    }
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "dependencies": {
+    "turndown": "7.2.5",
+    "turndown-plugin-gfm": "1.0.2"
+  }
+}

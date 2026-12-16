@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 226">
+<defs>
+  <linearGradient id="sheet" x1=".1" y1="0" x2=".8" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#f6f9ff"/></linearGradient>
+  <linearGradient id="pen" x2="1" y2="0"><stop stop-color="#3759e4"/><stop offset=".34" stop-color="#7298ff"/><stop offset=".75" stop-color="#4b76ff"/><stop offset="1" stop-color="#3657de"/></linearGradient>
+  <linearGradient id="metal" x2="1" y2="0"><stop stop-color="#b4c5e8"/><stop offset=".42" stop-color="#f3f8ff"/><stop offset="1" stop-color="#97ace0"/></linearGradient>
+  <filter id="shadow" x="-60%" y="-60%" width="240%" height="240%"><feDropShadow dx="1" dy="10" stdDeviation="10" flood-color="#395cca" flood-opacity=".16"/></filter>
+  <path id="star" d="M0-15Q1-2 13 0Q1 2 0 15Q-1 2-13 0Q-1-2 0-15"/>
+</defs>
+<ellipse fill="#eef4ff" cx="158" cy="119" rx="111" ry="79" transform="rotate(-15 158 119)"/>
+<g stroke="#b4c7ff" fill="none" stroke-width="1.2" stroke-dasharray="4 5"><path d="M68 115C-32 189 98 223 246 144Q324 100 259 83"/></g>
+<g transform="rotate(9 151 122)"><rect x="104" y="49" width="110" height="143" rx="11" fill="#dfeaff" stroke="#ccdafa"/></g>
+<g filter="url(#shadow)">
+  <g transform="rotate(-8 143 116)">
+    <rect x="84" y="39" width="119" height="152" rx="12" fill="url(#sheet)" stroke="#cfddfa"/>
+    <rect x="101" y="61" width="46" height="8" rx="4" fill="#799dff"/>
+    <path d="M102 85h82m-82 13h70m-70 13h82m-82 13h54" stroke="#dbe5fc" stroke-width="5" stroke-linecap="round"/>
+    <path d="M102 158c16-23 40-31 20-8s6 4 12 1-4 8 3 6 9-10 19-6" fill="none" stroke="#527afa" stroke-width="2.7" stroke-linecap="round"/>
+  </g>
+</g>
+<g transform="translate(159 150) rotate(41)" filter="url(#shadow)">
+  <path d="M-10-34h20l3 15L0 1l-13-20z" fill="url(#metal)" stroke="#96aae3" stroke-width="1"/>
+  <path d="M0-16V0" stroke="#5872bd" stroke-width="1.8"/><circle cy="-17" r="3" fill="#4763b3"/>
+  <rect x="-12" y="-142" width="24" height="111" rx="11" fill="url(#pen)"/>
+  <path d="M-12-65h24l-1 35h-22z" fill="url(#pen)"/>
+  <rect x="-13" y="-37" width="26" height="5" rx="2" fill="#a8c3ff"/>
+  <path d="M7-129v30" stroke="#b9d0ff" stroke-width="3" stroke-linecap="round"/>
+</g>
+<use href="#star" fill="#759bff" x="65" y="63"/>
+<use href="#star" fill="#adc6ff" transform="translate(45 82) scale(.56)"/>
+<use href="#star" fill="#7198ff" transform="translate(247 159) scale(.84)"/>
+<circle cx="280" cy="134" r="3" fill="#b4c7ff"/><circle cx="194" cy="21" r="3.4" fill="#d6e2ff"/>
+</svg>

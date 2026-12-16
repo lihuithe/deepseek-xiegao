@@ -1,0 +1,38 @@
+node_modules/
+release/
+.DS_Store
+*.log
+
+# Local credentials, configuration and generated manuscripts
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.mobileprovision
+writing.json
+writing.json.*
+口播文稿.md
+小黑宣传/
+
+# Electron and Chromium profiles (even when redirected into this checkout)
+userData/
+user-data/
+.electron/
+Partitions/
+Cookies*
+Network/
+Local Storage/
+Session Storage/
+IndexedDB/
+Service Worker/
+Login Data*
+Local State
+Preferences
+Cache/
+Code Cache/
+GPUCache/
+Crashpad/
+*.sqlite*
+*.ldb

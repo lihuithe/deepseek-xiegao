@@ -1,0 +1,383 @@
+const $ = (id) => document.getElementById(id)
+const api = window.studio
+const paths = {
+  save: 'M4 3h12l5 5v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM7 3v6h9V3M7 21v-8h10v8',
+  addFolder: 'M2 7a2 2 0 0 1 2-2h6l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM12 10v7m-3.5-3.5h7',
+  login: 'M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5M3 12h12m-5-5 5 5-5 5',
+  braces:
+    'M8 3H7a2 2 0 0 0-2 2v4q0 3-3 3 3 0 3 3v4a2 2 0 0 0 2 2h1M16 3h1a2 2 0 0 1 2 2v4q0 3 3 3-3 0-3 3v4a2 2 0 0 1-2 2h-1',
+  reset: 'M3 4v6h6M3 10a9 9 0 1 1 1 7',
+  paper: 'M6 3h9l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM14 3v6h6M8 13h8m-8 4h5',
+  file: 'M5 2h9l6 6v12a2 2 0 0 1-2 2H5V2ZM14 2v6h6M9 16l-2-2 2-2m6 0 2 2-2 2',
+  folder: 'M2 7a2 2 0 0 1 2-2h6l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 10h20',
+  history: 'M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l3 2',
+  globe: 'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M2.5 12h19M12 2.5q-8 9.5 0 19 8-9.5 0-19Z',
+  spark: 'M10 4Q9 12 2 13q7 1 8 9 1-8 8-9-7-1-8-9ZM19 2v6m-3-3h6M20 17v4m-2-2h4',
+  copy: 'M10 8h9q2 0 2 2v9q0 2-2 2h-9q-2 0-2-2v-9q0-2 2-2ZM4 16q-1 0-1-2V5q0-2 2-2h9q2 0 2 2',
+  refresh: 'M21 4v6h-6M3 20v-6h6M3.5 9a9 9 0 0 1 17.5 1M3 14a9 9 0 0 0 17.5 1',
+  search: 'M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5',
+}
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.innerHTML = `<path d="${paths[name]}" stroke="currentColor" fill="inherit" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`
+  svg.setAttribute('fill', 'none')
+  return svg
+}
+document.querySelectorAll('[data-icon]').forEach((el) => el.replaceWith(icon(el.dataset.icon)))
+
+let state = {},
+  tab = 'preview',
+  busy = false,
+  creating = false,
+  current = null,
+  rows = [],
+  seq = 0
+let dirty = false,
+  saving = false,
+  signingOut = false
+const inputs = () => ({ title: $('title').value, template: $('template').value })
+function message(text = '', error = false) {
+  $('message').textContent = text
+  $('message').classList.toggle('error', error)
+  $('message').hidden = !text
+}
+const fail = (err) => message(err.message, true)
+const handle =
+  (fn) =>
+  (...args) =>
+    Promise.resolve()
+      .then(() => fn(...args))
+      .catch(fail)
+
+function resize() {
+  const { x, y, width, height } = $('web').getBoundingClientRect()
+  const show = tab === 'web' && state.auth === 'ready' && !document.querySelector('dialog[open]')
+  api
+    .bounds(
+      show
+        ? { x: Math.round(x), y: Math.round(y), width: Math.floor(width), height: Math.floor(height) }
+        : null,
+    )
+    .catch(fail)
+}
+function render() {
+  const ready = state.auth === 'ready'
+  $('auth').textContent = {
+    ready: 'DeepSeek 已登录',
+    checking: '正在检查登录',
+    login: '未登录',
+    offline: '连接失败',
+  }[state.auth]
+  $('auth').className = 'status ' + state.auth
+  $('login').hidden = ready
+  $('login').disabled = busy || signingOut
+  $('logout').hidden = !ready
+  $('logout').disabled = busy || signingOut
+  $('webHint').textContent = state.auth === 'offline' ? '连接失败，请重新加载' : '请先登录 DeepSeek'
+  $('hint').textContent = busy
+    ? '正在写稿，可以切换到 DeepSeek 网页查看进度。'
+    : ready
+      ? '填写视频标题，生成的口播文稿会显示在这里。'
+      : '登录 DeepSeek，填写视频标题后即可生成口播文稿。'
+  for (const id of ['title', 'template', 'insert', 'reset', 'skill', 'root'])
+    $(id).disabled = busy || creating
+  $('generate').hidden = busy || !!state.pending
+  $('generate').disabled =
+    busy ||
+    creating ||
+    signingOut ||
+    saving ||
+    !(ready && inputs().title.trim() && inputs().template.trim() && state.size && state.next)
+  $('content').readOnly = saving || busy || !current?.file
+  $('root').disabled ||= saving
+  $('save').disabled = !dirty || saving
+  $('generate').title = !ready
+    ? '请先登录 DeepSeek'
+    : !state.size
+      ? '请选择 Skill 文件'
+      : !inputs().title.trim()
+        ? '请输入视频标题'
+        : '⌘ Enter'
+  $('cancel').hidden = !busy || !!state.pending
+  $('retry').hidden = busy || !state.pending
+  $('refresh').hidden = tab === 'preview' || busy
+  $('filename').textContent = state.skill?.split('/').pop()
+  $('skill').title = state.skill
+  $('filesize').textContent = state.size
+    ? `Markdown  ·  ${(state.size / 1024).toFixed(1)} KB`
+    : '文件不可用，请重新选择'
+  $('filesize').classList.toggle('error', !state.size)
+  $('rootpath').textContent = state.root
+  $('root').title = state.root
+  const next = state.next
+  $('reserve').disabled = busy || creating || !!state.pending || !inputs().title.trim() || !next
+  $('reserved').hidden = !next?.reserved
+  $('reserveText').textContent = next?.reserved ? '打开项目文件夹' : '立即创建项目文件夹'
+  $('reserve').title = next?.file || ''
+  $('episode').textContent = next ? `${next.day} · 第 ${next.number} 条` : '目录不可用'
+  $('outputLabel').textContent = next?.reserved ? '已创建项目文件夹' : '预计保存位置'
+  $('destination').textContent = next ? `${next.name} / 口播文稿.md` : '请检查工作目录权限'
+  $('destination').title = next?.file || ''
+  resize()
+}
+async function refreshPlan() {
+  const n = ++seq
+  const patch = await api.plan(state.pending?.title || inputs().title)
+  if (n === seq) {
+    Object.assign(state, patch)
+    render()
+  }
+}
+function display(doc) {
+  current = doc
+  markDirty(false)
+  $('empty').hidden = !!doc
+  $('document').hidden = !doc
+  if (!doc) return
+  $('docTitle').textContent = doc.name || doc.title
+  $('docTitle').title = doc.file || doc.title
+  $('reveal').hidden = !doc.file
+  $('save').hidden = !doc.file
+  $('content').value = doc.content
+  updateCount()
+  $('content').scrollTop = 0
+}
+function markDirty(value) {
+  if (dirty === value) return
+  dirty = value
+  api.dirty(dirty).catch(fail)
+  $('save').disabled = !dirty || saving
+}
+function updateCount() {
+  const text = $('content').value
+  const note = dirty ? '未保存' : current.file ? '口播文稿.md' : '尚未保存'
+  $('count').textContent = `${text.replace(/\s/g, '').length} 字  ·  ${note}`
+  $('count').classList.toggle('dirty', dirty)
+}
+$('content').oninput = () => {
+  markDirty($('content').value !== current.content.replace(/\r\n?/g, '\n'))
+  updateCount()
+}
+async function saveChanges() {
+  if (saving || !dirty || !current?.file) return
+  saving = true
+  render()
+  try {
+    const { name, file, content } = current
+    current = await api.updateScript({ name, file, original: content, text: $('content').value })
+    markDirty(false)
+    updateCount()
+    message('已保存修改')
+  } catch (err) {
+    $('content').focus()
+    throw err
+  } finally {
+    saving = false
+    render()
+  }
+}
+async function canLeave() {
+  if (saving) return false
+  if (!dirty) return true
+  const modal = $('unsaved')
+  modal.returnValue = 'cancel'
+  modal.showModal()
+  resize()
+  await new Promise((resolve) => modal.addEventListener('close', resolve, { once: true }))
+  resize()
+  if (modal.returnValue === 'save') await saveChanges()
+  else if (modal.returnValue === 'discard') display(current)
+  return !dirty
+}
+function list() {
+  const query = $('search').value.trim().toLowerCase()
+  $('list').replaceChildren()
+  for (const row of rows.filter((item) => item.name.toLowerCase().includes(query))) {
+    const btn = document.createElement('button')
+    const text = document.createElement('span')
+    const date = document.createElement('small')
+    text.textContent = row.title
+    date.textContent = `${row.day} · 第 ${row.number} 条`
+    btn.className = 'row'
+    btn.title = row.name
+    btn.append(icon('paper'), text, date)
+    btn.onclick = handle(async () => {
+      display(await api.read(row.name))
+      await select('preview')
+    })
+    $('list').append(btn)
+  }
+  if (!$('list').childElementCount) $('list').textContent = query ? '没有匹配的文稿' : '工作目录中还没有文稿'
+}
+async function select(next) {
+  if (tab !== next && !(await canLeave())) return
+  tab = next
+  document.querySelectorAll('[data-tab]').forEach((btn) => {
+    $(btn.dataset.tab).hidden = tab !== btn.dataset.tab
+    btn.classList.toggle('active', btn.dataset.tab === tab)
+  })
+  if (tab === 'preview' && state.pending) display(state.pending)
+  render()
+  if (tab === 'history') {
+    rows = await api.history()
+    list()
+  }
+}
+async function start(retry = false) {
+  if (busy || (!retry && ($('generate').disabled || state.pending))) return
+  if (!(await canLeave())) return
+  busy = true
+  message('正在准备')
+  render()
+  try {
+    if (!retry) {
+      await api.edit(inputs())
+      display(null)
+      await select('web')
+    }
+    const doc = await (retry ? api.retry() : api.generate())
+    state.pending = null
+    display(doc)
+    await select('preview')
+    message(`已保存至 ${doc.day}第 ${doc.number} 条目录`)
+  } catch (error) {
+    if (state.pending) await select('preview')
+    fail(error)
+  } finally {
+    busy = false
+    render()
+    await refreshPlan()
+  }
+}
+
+api.listen((patch) => {
+  if (patch.error) message(patch.error, true)
+  if (patch.progress) {
+    message(patch.progress)
+    $('cancel').disabled = patch.progress === '正在保存文稿'
+  }
+  Object.assign(state, patch)
+  render()
+})
+api
+  .initial()
+  .then((initial) => {
+    state = { ...initial, ...state }
+    $('title').value = state.title
+    $('template').value = state.template
+    render()
+    if (state.pending) display(state.pending)
+    new ResizeObserver(resize).observe($('web'))
+    window.addEventListener('focus', () => {
+      if (!busy) refreshPlan().catch(fail)
+    })
+    setInterval(() => {
+      if (!busy) refreshPlan().catch(fail)
+    }, 15000)
+  })
+  .catch(fail)
+
+document
+  .querySelectorAll('[data-tab]')
+  .forEach((btn) => (btn.onclick = handle(() => select(btn.dataset.tab))))
+$('refresh').onclick = handle(() => (tab === 'web' ? api.refresh() : select('history')))
+$('login').onclick = handle(() => api.login())
+$('logout').onclick = handle(async () => {
+  const dialog = $('signout')
+  dialog.returnValue = 'cancel'
+  dialog.showModal()
+  resize()
+  await new Promise((resolve) => dialog.addEventListener('close', resolve, { once: true }))
+  resize()
+  if (dialog.returnValue !== 'confirm') return
+  signingOut = true
+  render()
+  try {
+    if (await api.logout()) {
+      if (tab === 'web') await select('preview')
+      message('已退出 DeepSeek，可重新登录其他账号')
+    }
+  } finally {
+    signingOut = false
+    render()
+  }
+})
+$('save').onclick = handle(saveChanges)
+$('generate').onclick = handle(() => start())
+$('retry').onclick = handle(() => start(true))
+$('cancel').onclick = handle(() => api.cancel())
+$('reveal').onclick = handle(() => api.reveal(current.name))
+$('folder').onclick = handle(() => api.folder())
+$('reserve').onclick = handle(async () => {
+  creating = true
+  render()
+  try {
+    const title = inputs().title
+    if (state.next?.reserved) await api.project(title)
+    else {
+      Object.assign(state, await api.reserve(title))
+      message()
+    }
+  } finally {
+    creating = false
+    await refreshPlan()
+  }
+})
+$('search').oninput = list
+$('copy').onclick = handle(async () => {
+  await navigator.clipboard.writeText($('content').value)
+  $('copy').lastChild.textContent = '已复制'
+  setTimeout(() => {
+    $('copy').lastChild.textContent = '复制全文'
+  }, 1400)
+})
+for (const key of ['root', 'skill'])
+  $(key).onclick = handle(async () => {
+    if (key === 'root' && !(await canLeave())) return
+    const patch = await api.choose(key)
+    if (state.root !== patch.root && !state.pending) display(null)
+    Object.assign(state, patch)
+    await refreshPlan()
+    if (tab === 'history') await select(tab)
+  })
+function changed() {
+  if (state.next?.reserved && inputs().title !== state.title) state.next = null
+  state.title = inputs().title
+  if (!state.pending) message()
+  api.edit(inputs()).catch(fail)
+  render()
+  refreshPlan().catch(fail)
+}
+$('title').oninput = $('template').oninput = changed
+$('title').onkeydown = (event) => {
+  if (event.key === 'Enter' && !event.isComposing) event.preventDefault()
+}
+$('insert').onclick = () => {
+  const field = $('template')
+  field.setRangeText('{{标题}}', field.selectionStart, field.selectionEnd, 'end')
+  field.focus()
+  changed()
+}
+$('reset').onclick = () => {
+  $('confirm').showModal()
+  resize()
+}
+$('confirm').onclose = () => {
+  resize()
+  if ($('confirm').returnValue === 'ok') {
+    $('template').value = state.defaultPrompt
+    changed()
+    $('confirm').returnValue = ''
+  }
+}
+document.addEventListener('keydown', (event) => {
+  if (!(event.metaKey || event.ctrlKey) || document.querySelector('dialog[open]')) return
+  if (event.key.toLowerCase() === 's') {
+    event.preventDefault()
+    saveChanges().catch(fail)
+  } else if (event.key === 'Enter' && event.target !== $('content')) {
+    event.preventDefault()
+    start().catch(fail)
+  }
+})
