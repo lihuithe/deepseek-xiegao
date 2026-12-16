@@ -190,6 +190,7 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
     const popup = new BrowserWindow({
       parent: window,
       modal: true,
+      show,
       width: 930,
       height: 700,
       minWidth: 680,

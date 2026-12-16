@@ -52,6 +52,10 @@ async function until(condition) {
 }
 
 async function test() {
+  const shown = []
+  app.on('browser-window-created', (_, win) => {
+    win.on('show', () => shown.push(win.getTitle()))
+  })
   const downloads = await mkdtemp(join(temp, 'downloads-'))
   const { root, skill } = defaults(downloads)
   await mkdir(root)
@@ -149,6 +153,7 @@ async function test() {
   assert.equal(await web('window.sent'), undefined)
   assert.equal(await ui('$("title").value'), '模拟视频')
   assert.ok((await readFile(join(root, name, FILENAME), 'utf8')).endsWith('修改第二处'))
+  assert.deepEqual(shown, [], 'The isolated test must not display a window')
   window.destroy()
 }
 
