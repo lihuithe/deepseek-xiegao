@@ -1,7 +1,7 @@
 {
   "name": "deepseek-xiegao",
   "productName": "小黑写稿",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "用 DeepSeek 网页版制作和归档口播文稿",
   "author": "小黑写稿",
   "private": true,

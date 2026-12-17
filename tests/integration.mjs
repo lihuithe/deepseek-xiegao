@@ -41,7 +41,10 @@ send.onclick = () => {
     send.setAttribute('aria-label','发送')
     reply.innerHTML += '<button aria-label="copy">复制</button>'.repeat(3)
     setTimeout(() => {
-      reply.querySelector('.ds-assistant-message-main-content').innerHTML = '<h1>测试</h1><p>全文<strong>结束</strong><a href="https://example.org"><span class="ds-markdown-cite">-4</span></a></p>'
+      const title = window.sent[2].split('\\n')[0]
+      const opening = title === '《模拟视频》' ? '<h1>测试</h1>' :
+        title === '《第二期》' ? '<p>大家好，我是老朋友。</p>' : '<h1>' + title + '</h1>'
+      reply.querySelector('.ds-assistant-message-main-content').innerHTML = opening + '<p>全文<strong>结束</strong><a href="https://example.org"><span class="ds-markdown-cite">-4</span></a></p>'
     },900)
   },650)
 }
@@ -196,7 +199,8 @@ async function test() {
     titles.map((t) => '《' + t + '》'),
   )
   for (const [i, dir] of names.entries()) {
-    assert.equal(await readFile(join(root, dir, FILENAME), 'utf8'), titles[i] + '\n\n全文结束\n')
+    const intro = titles[i] === '第二期' ? '大家好，我是老朋友。\n\n' : ''
+    assert.equal(await readFile(join(root, dir, FILENAME), 'utf8'), titles[i] + '\n\n' + intro + '全文结束\n')
   }
   assert.equal(await ui('current.name'), names.at(-1))
   assert.equal(await ui('$("content").value'), titles.at(-1) + '\n\n全文结束\n')
