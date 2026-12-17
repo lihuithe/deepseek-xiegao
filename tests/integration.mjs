@@ -29,6 +29,9 @@ file.onchange = async () => {
 }
 send.onclick = () => {
   window.sent = [toggle.getAttribute('aria-pressed'),document.querySelector('#search').getAttribute('aria-pressed'),document.querySelector('textarea').value]
+  const log = JSON.parse(sessionStorage.getItem('sent') || '[]')
+  log.push(window.sent[2])
+  sessionStorage.setItem('sent', JSON.stringify(log))
   document.querySelector('textarea').value = ''
   history.pushState(null,'','/a/chat/s/example')
   send.setAttribute('aria-label','停止生成')
@@ -153,6 +156,68 @@ async function test() {
   assert.equal(await web('window.sent'), undefined)
   assert.equal(await ui('$("title").value'), '模拟视频')
   assert.ok((await readFile(join(root, name, FILENAME), 'utf8')).endsWith('修改第二处'))
+
+  // Ten lines, one repeated title, blank lines, and a folder added externally.
+  const titles = [
+    '怎么算拥有政治头脑？',
+    '第二期',
+    '第二期',
+    '第4期',
+    '第5期',
+    '第6期',
+    '第7期',
+    '第8期',
+    '第9期',
+    '第10期',
+  ]
+  const input = titles.join('\r\n \r\n')
+  await ui(
+    '$("title").value=' +
+      JSON.stringify(input) +
+      '; changed(); $("stripMarkdown").click(); $("exactTitle").click()',
+  )
+  await until(() => ui('state.total === 10 && !$("reserve").disabled'))
+  await ui('$("reserve").click()')
+  await until(() => ui('state.reservedCount===10 && !creating'))
+  await ui('api.reserve($("title").value)')
+  const dirs = await readdir(root)
+  assert.equal(dirs.length, 13)
+  const names = titles.map((t, i) => dayLabel() + (i + 3) + '-' + t)
+  for (const dir of names) assert.ok(dirs.includes(dir))
+  await mkdir(join(root, dayLabel() + '13-手动创建'))
+  const config = JSON.parse(await readFile(join(temp, 'writing.json'), 'utf8'))
+  assert.equal(config.stripMarkdown, true)
+  assert.equal(config.exactTitle, true)
+  assert.equal(config.projects.length, 10)
+  await ui('start()')
+  const prompts = await web('JSON.parse(sessionStorage.getItem("sent"))')
+  assert.deepEqual(
+    prompts.map((p) => p.split('\n')[0]),
+    titles.map((t) => '《' + t + '》'),
+  )
+  for (const [i, dir] of names.entries()) {
+    assert.equal(await readFile(join(root, dir, FILENAME), 'utf8'), titles[i] + '\n\n全文结束\n')
+  }
+  assert.equal(await ui('current.name'), names.at(-1))
+  assert.equal(await ui('$("content").value'), titles.at(-1) + '\n\n全文结束\n')
+  assert.equal(await ui('state.next.number'), 14)
+  assert.equal((await readdir(root)).length, 14)
+  console.log('✓ 10 篇顺序生成、同名分期、批量预建及复用、纯文本和首行校正')
+
+  // Without pre-creating, save the first title and cancel while uploading the second.
+  await ui('$("title").value="先完成\\n中途取消\\n未发送"; changed()')
+  await until(() => ui('state.total===3 && !$("generate").disabled'))
+  await ui('$("generate").click()')
+  await until(() => ui('state.stage?.index===2 && $("message").textContent.includes("上传")'))
+  await ui('$("cancel").click()')
+  await until(() => ui('!busy && state.total===2'))
+  assert.equal(await ui('$("title").value'), '中途取消\n未发送')
+  assert.equal(await ui('current.name'), dayLabel() + '14-先完成')
+  assert.equal(await readFile(join(root, dayLabel() + '14-先完成', FILENAME), 'utf8'), '先完成\n\n全文结束\n')
+  assert.equal((await readdir(root)).length, 15)
+  assert.equal(await web('JSON.parse(sessionStorage.getItem("sent")).length'), 11)
+  assert.equal(JSON.parse(await readFile(join(temp, 'writing.json'), 'utf8')).title, '中途取消\n未发送')
+  console.log('✓ 未预建时自动建目录、中途取消保留已保存稿及剩余标题')
   assert.deepEqual(shown, [], 'The isolated test must not display a window')
   window.destroy()
 }

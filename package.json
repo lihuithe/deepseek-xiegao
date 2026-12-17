@@ -1,7 +1,7 @@
 {
   "name": "deepseek-xiegao",
   "productName": "小黑写稿",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "用 DeepSeek 网页版制作和归档口播文稿",
   "author": "小黑写稿",
   "private": true,
@@ -20,7 +20,9 @@
       "app/**",
       "package.json"
     ],
-    "extraResources": ["硬核李奥深度内容生产skill.md"],
+    "extraResources": [
+      "硬核李奥深度内容生产skill.md"
+    ],
     "directories": {
       "output": "release"
     },
@@ -35,6 +37,7 @@
     "electron-builder": "26.18.0"
   },
   "dependencies": {
+    "marked": "18.4.2",
     "turndown": "7.2.5",
     "turndown-plugin-gfm": "1.0.2"
   }

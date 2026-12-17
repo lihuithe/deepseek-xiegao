@@ -33,10 +33,16 @@ let state = {},
   current = null,
   rows = [],
   seq = 0
+let planning = false
 let dirty = false,
   saving = false,
   signingOut = false
-const inputs = () => ({ title: $('title').value, template: $('template').value })
+const inputs = () => ({
+  title: $('title').value,
+  template: $('template').value,
+  stripMarkdown: $('stripMarkdown').checked,
+  exactTitle: $('exactTitle').checked,
+})
 function message(text = '', error = false) {
   $('message').textContent = text
   $('message').classList.toggle('error', error)
@@ -80,8 +86,12 @@ function render() {
     : ready
       ? '填写视频标题，生成的口播文稿会显示在这里。'
       : '登录 DeepSeek，填写视频标题后即可生成口播文稿。'
-  for (const id of ['title', 'template', 'insert', 'reset', 'skill', 'root'])
-    $(id).disabled = busy || creating
+  for (const id of ['title', 'template', 'insert', 'reset', 'skill', 'root', 'stripMarkdown', 'exactTitle'])
+    $(id).disabled = busy || creating || (!!state.pending && id !== 'root')
+  const batch = state.total > 1
+  $('titleCount').textContent = batch ? `共 ${state.total} 篇` : '每行一个标题'
+  $('generateLabel').textContent = batch ? `按顺序生成 ${state.total} 篇文稿` : '生成口播文稿'
+  $('cancel').textContent = batch ? '取消本批任务' : '取消任务'
   $('generate').hidden = busy || !!state.pending
   $('generate').disabled =
     busy ||
@@ -111,22 +121,37 @@ function render() {
   $('rootpath').textContent = state.root
   $('root').title = state.root
   const next = state.next
-  $('reserve').disabled = busy || creating || !!state.pending || !inputs().title.trim() || !next
-  $('reserved').hidden = !next?.reserved
-  $('reserveText').textContent = next?.reserved ? '打开项目文件夹' : '立即创建项目文件夹'
-  $('reserve').title = next?.file || ''
+  $('reserve').disabled = busy || creating || planning || !!state.pending || !inputs().title.trim() || !next
+  const allReserved = state.total && state.reservedCount === state.total
+  $('reserved').hidden = !state.reservedCount || busy
+  $('reserved').textContent = batch ? `已创建 ${state.reservedCount}/${state.total}` : '已创建'
+  $('reserveText').textContent = creating
+    ? '正在创建…'
+    : batch
+      ? allReserved
+        ? '打开工作目录'
+        : '批量创建项目文件夹'
+      : allReserved
+        ? '打开项目文件夹'
+        : '立即创建项目文件夹'
+  $('reserve').title = batch ? state.root : next?.file || ''
   $('episode').textContent = next ? `${next.day} · 第 ${next.number} 条` : '目录不可用'
-  $('outputLabel').textContent = next?.reserved ? '已创建项目文件夹' : '预计保存位置'
+  const position = next?.reserved ? '已创建项目文件夹' : '预计保存位置'
+  $('outputLabel').textContent = batch ? `${busy && state.stage ? '当前篇' : '首篇'} · ${position}` : position
   $('destination').textContent = next ? `${next.name} / 口播文稿.md` : '请检查工作目录权限'
   $('destination').title = next?.file || ''
   resize()
 }
 async function refreshPlan() {
   const n = ++seq
-  const patch = await api.plan(state.pending?.title || inputs().title)
-  if (n === seq) {
-    Object.assign(state, patch)
-    render()
+  try {
+    const patch = await api.plan(inputs().title)
+    if (n === seq) Object.assign(state, patch)
+  } finally {
+    if (n === seq) {
+      planning = false
+      render()
+    }
   }
 }
 function display(doc) {
@@ -228,6 +253,7 @@ async function start(retry = false) {
   if (busy || (!retry && ($('generate').disabled || state.pending))) return
   if (!(await canLeave())) return
   busy = true
+  seq++
   message('正在准备')
   render()
   try {
@@ -240,24 +266,33 @@ async function start(retry = false) {
     state.pending = null
     display(doc)
     await select('preview')
-    message(`已保存至 ${doc.day}第 ${doc.number} 条目录`)
+    if (doc.completed > 1) message(`已保存全部 ${doc.completed} 篇，可在历史文稿中查看`)
+    else if (doc.remaining) message(`已保存当前文稿，还有 ${doc.remaining} 篇可继续生成`)
+    else message(`已保存至 ${doc.day}第 ${doc.number} 条目录`)
   } catch (error) {
     if (state.pending) await select('preview')
     fail(error)
   } finally {
     busy = false
+    state.stage = null
     render()
     await refreshPlan()
   }
 }
 
-api.listen((patch) => {
-  if (patch.error) message(patch.error, true)
-  if (patch.progress) {
-    message(patch.progress)
-    $('cancel').disabled = patch.progress === '正在保存文稿'
+api.listen(({ saved, remaining, ...patch }) => {
+  if (saved) display(saved)
+  if (remaining !== undefined) {
+    $('title').value = remaining
+    state.title = remaining
   }
   Object.assign(state, patch)
+  if (patch.error) message(patch.error, true)
+  if (patch.progress) {
+    const stage = state.stage
+    message(stage?.total > 1 ? `第 ${stage.index}/${stage.total} 篇 · ${patch.progress}` : patch.progress)
+    $('cancel').disabled = patch.progress === '正在保存文稿'
+  }
   render()
 })
 api
@@ -266,6 +301,8 @@ api
     state = { ...initial, ...state }
     $('title').value = state.title
     $('template').value = state.template
+    $('stripMarkdown').checked = state.stripMarkdown
+    $('exactTitle').checked = state.exactTitle
     render()
     if (state.pending) display(state.pending)
     new ResizeObserver(resize).observe($('web'))
@@ -314,10 +351,14 @@ $('reserve').onclick = handle(async () => {
   render()
   try {
     const title = inputs().title
-    if (state.next?.reserved) await api.project(title)
+    if (state.reservedCount === state.total && state.total > 1) await api.folder()
+    else if (state.total === 1 && state.next?.reserved) await api.project(title)
     else {
+      const previous = state.reservedCount
       Object.assign(state, await api.reserve(title))
-      message()
+      message(
+        state.total > 1 ? `新建 ${state.reservedCount - previous} 个文件夹，已备好 ${state.total} 篇` : '',
+      )
     }
   } finally {
     creating = false
@@ -342,7 +383,9 @@ for (const key of ['root', 'skill'])
     if (tab === 'history') await select(tab)
   })
 function changed() {
-  if (state.next?.reserved && inputs().title !== state.title) state.next = null
+  if (inputs().title !== state.title) {
+    planning = true
+  }
   state.title = inputs().title
   if (!state.pending) message()
   api.edit(inputs()).catch(fail)
@@ -350,9 +393,7 @@ function changed() {
   refreshPlan().catch(fail)
 }
 $('title').oninput = $('template').oninput = changed
-$('title').onkeydown = (event) => {
-  if (event.key === 'Enter' && !event.isComposing) event.preventDefault()
-}
+$('stripMarkdown').onchange = $('exactTitle').onchange = changed
 $('insert').onclick = () => {
   const field = $('template')
   field.setRangeText('{{标题}}', field.selectionStart, field.selectionEnd, 'end')

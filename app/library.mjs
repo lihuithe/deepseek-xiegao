@@ -31,6 +31,8 @@ export function defaults(downloads, skillDirectory = projectRoot) {
     skill: path.join(skillDirectory, SKILL_NAME),
     template: DEFAULT_PROMPT,
     title: '',
+    stripMarkdown: false,
+    exactTitle: false,
     projects: [],
   }
 }
@@ -41,6 +43,9 @@ export async function loadSettings(file, fallback) {
     const settings = { ...fallback }
     for (const key of ['root', 'title', 'template']) {
       if (typeof saved[key] === 'string') settings[key] = saved[key]
+    }
+    for (const key of ['stripMarkdown', 'exactTitle']) {
+      if (typeof saved[key] === 'boolean') settings[key] = saved[key]
     }
     // Older versions cached the absolute Downloads path, even for the default.
     const legacyDefault = path.join(fallback.root, SKILL_NAME)
@@ -68,6 +73,13 @@ export async function saveSettings(file, settings, defaultSkill = path.join(proj
   } finally {
     await unlink(tmp).catch(() => {})
   }
+}
+
+export function splitTitles(input) {
+  return input
+    .split(/\r\n?|\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
 }
 
 export function makePrompt(template, title) {
@@ -131,15 +143,16 @@ export async function checkRoot(root) {
 }
 
 // Only folders explicitly created by this app can be used again for a pending draft.
-export async function findProject({ root, projects }, title) {
-  const project = projects.find((item) => item.root === root && item.title === title.trim())
-  if (!project || path.basename(project.name) !== project.name) return null
-  const { name } = project
+async function checkProject({ root, name, title }) {
+  if (path.basename(name) !== name) return null
   const match = folderPattern.exec(name)
   if (!match || match[3] !== safeTitle(title)) return null
   const dir = path.join(root, name)
   const file = path.join(dir, FILENAME)
-  const info = await lstat(dir).catch(() => null)
+  const info = await lstat(dir).catch((error) => {
+    if (error.code !== 'ENOENT') throw error
+    return null
+  })
   if (!info?.isDirectory()) return null
   try {
     await lstat(file)
@@ -148,6 +161,26 @@ export async function findProject({ root, projects }, title) {
     if (error.code !== 'ENOENT') throw error
   }
   return { day: match[1], number: +match[2], name, file, reserved: true }
+}
+
+// Repeated titles represent separate episodes. Match each folder at most once,
+// in creation order, even if the title list was edited or the app restarted.
+export async function matchProjects({ root, projects }, titles) {
+  const available = new Map(titles.map((title) => [title, []]))
+  const seen = new Set()
+  for (const project of projects) {
+    if (project.root !== root || !available.has(project.title) || seen.has(project.name)) continue
+    const target = await checkProject(project)
+    if (target) {
+      available.get(project.title).push(target)
+      seen.add(project.name)
+    }
+  }
+  return titles.map((title) => available.get(title).shift() || null)
+}
+
+export async function findProject(settings, title) {
+  return (await matchProjects(settings, [title.trim()]))[0]
 }
 
 export async function createProject(root, title, day = dayLabel()) {

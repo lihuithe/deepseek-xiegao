@@ -175,10 +175,10 @@ aside {
   min-height: 0;
 }
 .form {
-  padding: 26px 26px 10px;
+  padding: 22px 26px 8px;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 18px;
   overflow: auto;
   flex: 1;
 }
@@ -227,7 +227,8 @@ input::placeholder {
   font-weight: 500;
   font-size: 15px;
   line-height: 1.6;
-  height: 74px;
+  height: 96px;
+  padding-block: 10px;
 }
 .projectbar {
   display: flex;
@@ -238,6 +239,36 @@ input::placeholder {
 }
 .projectbar button {
   padding: 2px 0;
+}
+#titleCount {
+  margin-right: auto;
+}
+.options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: #46546d;
+}
+.options label {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.options input {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+  margin: 0;
+  accent-color: var(--blue);
+}
+.options label:has(:disabled) {
+  cursor: default;
+  opacity: 0.65;
 }
 #reserved {
   font-size: 12px;
@@ -270,10 +301,11 @@ input::placeholder {
   display: flex;
   flex-direction: column;
   flex: 1;
-  min-height: 193px;
+  min-height: 174px;
 }
 #template {
   flex: 1;
+  min-height: 0;
   color: #38435a;
 }
 .picker {
@@ -541,8 +573,8 @@ form {
 }
 @media (max-height: 780px) {
   .form {
-    padding: 18px 22px 6px;
-    gap: 15px;
+    padding: 14px 22px 6px;
+    gap: 13px;
   }
   .label {
     margin-bottom: 6px;
@@ -563,11 +595,16 @@ form {
     margin: 16px;
   }
   #title {
-    height: 64px;
-    padding: 8px 12px;
+    height: 78px;
+    padding: 6px 12px;
+    line-height: 1.42;
   }
 }
 @media (max-width: 1100px) {
+  .options {
+    gap: 6px 10px;
+    font-size: 12px;
+  }
   nav {
     gap: 18px;
     padding: 0 16px;

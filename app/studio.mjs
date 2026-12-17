@@ -17,8 +17,11 @@ import {
   updateScript,
   createProject,
   findProject,
+  matchProjects,
+  splitTitles,
 } from './library.mjs'
 import { status, runPage, generate, HOME, LOGIN_REQUIRED } from './deepseek.mjs'
+import { formatManuscript } from './manuscript.mjs'
 
 const local = fileURLToPath(new URL('./ui/index.html', import.meta.url))
 export const partition = 'persist:deepseek-writing'
@@ -113,31 +116,37 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
     writeQueue = writeQueue.catch(() => {}).then(() => saveSettings(config, snapshot, builtIn.skill))
     return writeQueue
   }
-  async function overview(title = settings.title) {
+  async function overview(input = settings.title) {
     const snapshot = settings
     const { root, skill } = snapshot
+    const titles = splitTitles(input)
+    const matches = await matchProjects(snapshot, titles)
     return {
       root,
       skill,
       size: await skillSize(skill).catch(() => 0),
-      next: (await findProject(snapshot, title)) || (await plan(root, title).catch(() => null)),
+      total: titles.length,
+      reservedCount: matches.filter(Boolean).length,
+      next: matches[0] || (await plan(root, titles[0] || '').catch(() => null)),
     }
   }
-  function otherProjects(title) {
-    return settings.projects.filter((p) => p.root !== settings.root || p.title !== title.trim())
-  }
-  async function reserve(title) {
+  async function reserve(input) {
     idle()
     if (pending) throw new Error('请先保存当前文稿')
+    const titles = splitTitles(input)
+    if (!titles.length) throw new Error('请输入视频标题')
     creating = true
     try {
-      if (!(await findProject(settings, title))) {
-        const { root } = settings
-        const { name } = await createProject(root, title)
-        const projects = [...otherProjects(title), { root, name, title: title.trim() }]
-        await persist({ title, projects })
+      const { root } = settings
+      const day = dayLabel()
+      const matches = await matchProjects(settings, titles)
+      for (const [index, title] of titles.entries()) {
+        if (matches[index]) continue
+        const { name } = await createProject(root, title, day)
+        // Keep earlier reservations if a later mkdir fails.
+        await persist({ title: input, projects: [...settings.projects, { root, name, title }] })
       }
-      return await overview(title)
+      return await overview(input)
     } finally {
       creating = false
     }
@@ -250,7 +259,10 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
       throw new Error('预建的文件夹已移动或已有文稿，重试将使用新目录。')
     }
     const target = await saveScript(settings.root, pending, project)
-    if (project) await persist({ projects: otherProjects(pending.title) }).catch(() => {})
+    if (project) {
+      const projects = settings.projects.filter((p) => p.root !== settings.root || p.name !== project.name)
+      await persist({ projects }).catch(() => {})
+    }
     const result = { ...target, content: pending.content.trim() + '\n' }
     pending = null
     return result
@@ -261,34 +273,67 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
     if (retry && !pending) throw new Error('暂无待保存的文稿')
     if (!retry && pending) throw new Error('请先保存上次生成的文稿')
     const current = new AbortController()
+    const snapshot = settings
+    const { skill, root, template } = snapshot
+    const titles = splitTitles(snapshot.title)
+    if (!titles.length) throw new Error('请输入视频标题')
+    let completed = 0
+    let result
     task = current
     try {
-      if (retry) return await save()
-      if (auth !== 'ready' || (await status(chat)) !== 'ready') throw new Error(LOGIN_REQUIRED)
-      const { skill, root, title, template } = settings
-      const prompt = makePrompt(template, title)
-      const day = dayLabel()
-      const project = await findProject(settings, title)
-      await skillSize(skill).catch(() => {
-        throw new Error('无法读取 Skill 文件，请重新选择')
-      })
-      await checkRoot(root).catch(() => {
-        throw new Error('工作目录不可写，请重新选择')
-      })
-      const content = await generate(chat, { prompt, skill }, current.signal, (progress) =>
-        update({ progress }),
-      )
-      current.signal.throwIfAborted()
-      pending = { day, title, content, root, project: project?.name }
-      return await save()
+      if (retry) {
+        result = await save()
+        // A disk retry never sends another request without the user's action.
+        if (titles.length > 1) {
+          const title = titles.slice(1).join('\n')
+          await persist({ title })
+          update({ remaining: title })
+        }
+        return { ...result, remaining: titles.length - 1 }
+      }
+      for (const [index, title] of titles.entries()) {
+        current.signal.throwIfAborted()
+        if (auth !== 'ready' || (await status(chat)) !== 'ready') throw new Error(LOGIN_REQUIRED)
+        const prompt = makePrompt(template, title)
+        const day = dayLabel()
+        const project = await findProject(settings, title)
+        await skillSize(skill).catch(() => {
+          throw new Error('无法读取 Skill 文件，请重新选择')
+        })
+        await checkRoot(root).catch(() => {
+          throw new Error('工作目录不可写，请重新选择')
+        })
+        update({
+          stage: { index: index + 1, total: titles.length, title },
+          next: project || (await plan(root, title, day)),
+          progress: '正在准备',
+        })
+        const markdown = await generate(chat, { prompt, skill }, current.signal, (progress) =>
+          update({ progress }),
+        )
+        current.signal.throwIfAborted()
+        const content = formatManuscript(markdown, title, snapshot)
+        pending = { day, title, content, root, project: project?.name }
+        result = await save()
+        completed++
+        if (completed < titles.length) update({ saved: result })
+      }
+      return { ...result, completed }
     } catch (error) {
-      if (current.signal.aborted) throw new Error('任务已取消，未保存文稿')
+      // Retain the failed/cancelled title and all later titles, never resend saved ones.
+      if (completed > 0) {
+        const remaining = titles.slice(completed).join('\n')
+        update({ remaining })
+        await persist({ title: remaining }).catch(() => {})
+      }
+      const prefix = titles.length > 1 ? `已保存 ${completed}/${titles.length} 篇。` : ''
+      if (current.signal.aborted) throw new Error(prefix + '已取消，后续标题不会发送')
       if (error.message === LOGIN_REQUIRED) setAuth('login')
       if (pending) {
         update({ pending })
-        throw new Error('文稿尚未保存，请检查或更换工作目录后重试。' + error.message)
+        throw new Error(prefix + '当前文稿尚未保存，请检查或更换工作目录后重试。' + error.message)
       }
-      throw error
+      throw new Error(prefix + error.message)
     } finally {
       task = null
     }
@@ -302,10 +347,17 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
       defaultPrompt: DEFAULT_PROMPT,
       pending,
     }),
-    edit: async ({ title, template }) => {
+    edit: async ({ title, template, stripMarkdown, exactTitle }) => {
       idle()
-      if (typeof title !== 'string' || typeof template !== 'string') throw new Error('输入无效')
-      await persist({ title, template })
+      if (pending) throw new Error('请先保存当前文稿')
+      if (
+        typeof title !== 'string' ||
+        typeof template !== 'string' ||
+        typeof stripMarkdown !== 'boolean' ||
+        typeof exactTitle !== 'boolean'
+      )
+        throw new Error('输入无效')
+      await persist({ title, template, stripMarkdown, exactTitle })
     },
     plan: (title) => overview(title),
     reserve,

@@ -24,9 +24,15 @@
           <section>
             <div class="label"><label for="title">视频标题</label><span id="episode"></span></div>
             <div class="titlebox">
-              <textarea id="title" rows="2" placeholder="输入本期视频标题…" maxlength="300"></textarea>
+              <textarea
+                id="title"
+                rows="3"
+                placeholder="每行输入一个视频标题，按顺序生成…"
+                spellcheck="false"
+              ></textarea>
             </div>
             <div class="projectbar">
+              <small id="titleCount">每行一个标题</small>
               <span id="reserved" hidden>已创建</span>
               <button id="reserve" class="link" disabled>
                 <i data-icon="addFolder"></i><span id="reserveText">立即创建项目文件夹</span>
@@ -49,6 +55,12 @@
               spellcheck="false"
               placeholder="输入提示词，使用 {{标题}} 代入视频标题"
             ></textarea>
+            <div class="options">
+              <label><input type="checkbox" id="stripMarkdown" />自动清除 MD 格式</label>
+              <label title="将文稿第一行完全替换为输入的标题，包括标点">
+                <input type="checkbox" id="exactTitle" />确保开头第一句话是视频标题
+              </label>
+            </div>
           </section>
           <section>
             <div class="label">Skill 文件</div>
@@ -69,7 +81,9 @@
         </div>
         <div class="actions">
           <div id="message" role="status" hidden></div>
-          <button class="primary" id="generate" disabled><i data-icon="spark"></i>生成口播文稿</button>
+          <button class="primary" id="generate" disabled>
+            <i data-icon="spark"></i><span id="generateLabel">生成口播文稿</span>
+          </button>
           <button class="primary" id="retry" hidden>重新保存文稿</button>
           <button class="cancel" id="cancel" hidden>取消任务</button>
         </div>
