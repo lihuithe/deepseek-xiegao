@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { splitTitles } from '../app/library.mjs'
 import { formatManuscript } from '../app/manuscript.mjs'
-import { toMarkdown } from '../app/deepseek.mjs'
+import { toMarkdown } from '../app/web-chat.mjs'
 
 test('one episode per nonempty line, repeated titles retain their order', () => {
   assert.deepEqual(splitTitles(' 题一？ \r\n \n题二\r题二\n\n  题三 '), ['题一？', '题二', '题二', '题三'])

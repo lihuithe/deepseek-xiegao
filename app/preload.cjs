@@ -10,6 +10,7 @@ for (const method of [
   'edit',
   'choose',
   'plan',
+  'selectProvider',
   'login',
   'refresh',
   'bounds',

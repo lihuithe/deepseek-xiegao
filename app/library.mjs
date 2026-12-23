@@ -31,6 +31,8 @@ export function defaults(downloads, skillDirectory = projectRoot) {
     skill: path.join(skillDirectory, SKILL_NAME),
     template: DEFAULT_PROMPT,
     title: '',
+    provider: 'deepseek',
+    effort: 'medium',
     stripMarkdown: false,
     exactTitle: false,
     projects: [],
@@ -47,6 +49,8 @@ export async function loadSettings(file, fallback) {
     for (const key of ['stripMarkdown', 'exactTitle']) {
       if (typeof saved[key] === 'boolean') settings[key] = saved[key]
     }
+    if (['deepseek', 'chatgpt', 'doubao'].includes(saved.provider)) settings.provider = saved.provider
+    if (['medium', 'low'].includes(saved.effort)) settings.effort = saved.effort
     // Older versions cached the absolute Downloads path, even for the default.
     const legacyDefault = path.join(fallback.root, SKILL_NAME)
     const custom = saved.customSkill ?? (saved.skill !== legacyDefault ? saved.skill : null)

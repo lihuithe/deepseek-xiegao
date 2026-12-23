@@ -20,30 +20,39 @@ import {
   matchProjects,
   splitTitles,
 } from './library.mjs'
-import { status, runPage, generate, HOME, LOGIN_REQUIRED } from './deepseek.mjs'
+import { deepseek } from './deepseek.mjs'
+import { chatgpt } from './chatgpt.mjs'
+import { doubao } from './doubao.mjs'
 import { formatManuscript } from './manuscript.mjs'
 
 const local = fileURLToPath(new URL('./ui/index.html', import.meta.url))
-export const partition = 'persist:deepseek-writing'
+const providers = { deepseek, chatgpt, doubao }
+export const partition = deepseek.partition
 
-function configureRemote(wc) {
+function configureRemote(wc, provider) {
+  const authHost = {
+    [chatgpt.HOME]:
+      /^https:\/\/(auth\.openai\.com|auth0\.openai\.com|accounts\.google\.com|appleid\.apple\.com|login\.live\.com|login\.microsoftonline\.com)\//,
+    [deepseek.HOME]: /^https:\/\/(appleid\.apple\.com|open\.weixin\.qq\.com|accounts\.google\.com)\//,
+    [doubao.HOME]:
+      /^https:\/\/(www\.doubao\.com|passport\.doubao\.com|open\.douyin\.com|open\.feishu\.cn|passport\.feishu\.cn|accounts\.feishu\.cn|open\.weixin\.qq\.com)\//,
+  }[provider.HOME]
   wc.setWindowOpenHandler(({ url }) => {
-    if (/^https:\/\/(appleid\.apple\.com|open\.weixin\.qq\.com|accounts\.google\.com)\//.test(url)) {
-      return {
-        action: 'allow',
-        overrideBrowserWindowOptions: {
-          webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+    if (!authHost.test(url)) return { action: 'deny' }
+    return {
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        webPreferences: {
+          session: wc.session,
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
         },
-      }
+      },
     }
-    return { action: 'deny' }
   })
   wc.on('will-navigate', (event, url) => {
-    if (
-      !url.startsWith(HOME) &&
-      !/^https:\/\/(appleid\.apple\.com|open\.weixin\.qq\.com|accounts\.google\.com)\//.test(url)
-    )
-      event.preventDefault()
+    if (!url.startsWith(provider.HOME) && !authHost.test(url)) event.preventDefault()
   })
 }
 
@@ -72,21 +81,33 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
   })
   window.webContents.on('will-navigate', (event) => event.preventDefault())
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  const remote = {
-    partition,
-    contextIsolation: true,
-    sandbox: true,
-    nodeIntegration: false,
-    backgroundThrottling: false,
+  let provider, remote, view, chat
+  function mount(service) {
+    if (view) {
+      window.contentView.removeChildView(view)
+      if (!chat.isDestroyed()) chat.close()
+    }
+    provider = service
+    remote = {
+      partition: provider.partition,
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    }
+    session
+      .fromPartition(provider.partition)
+      .setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+    view = new WebContentsView({ webPreferences: remote })
+    chat = view.webContents
+    configureRemote(chat, provider)
+    // ChatGPT hides the account control in a zero-width (mobile) viewport.
+    // Give the page a desktop layout even before the web tab is opened.
+    view.setBounds({ x: 0, y: 0, width: 930, height: 700 })
+    window.contentView.addChildView(view)
+    view.setVisible(false)
   }
-  session
-    .fromPartition(partition)
-    .setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
-  const view = new WebContentsView({ webPreferences: remote })
-  const chat = view.webContents
-  configureRemote(chat)
-  window.contentView.addChildView(view)
-  view.setVisible(false)
+  mount(providers[settings.provider])
 
   let loginWindow,
     task,
@@ -96,6 +117,8 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
   let dirty = false
   let saving = false
   let signingOut = false
+  let switching = false
+  let loginClicked = false
   let auth = 'checking'
   let writeQueue = Promise.resolve()
   function update(patch) {
@@ -108,7 +131,7 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
     }
   }
   function idle() {
-    if (task || creating || signingOut) throw new Error('请先等待当前任务结束')
+    if (task || creating || signingOut || switching) throw new Error('请先等待当前任务结束')
   }
   function persist(patch) {
     settings = { ...settings, ...patch }
@@ -157,6 +180,7 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
     if (
       closing ||
       checking ||
+      switching ||
       signingOut ||
       (!loginWindow && chat.getURL() === 'about:blank' && auth === 'login')
     )
@@ -165,15 +189,22 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
     try {
       if (loginWindow && !loginWindow.isDestroyed()) {
         const popup = loginWindow
-        if ((await status(popup.webContents)) === 'ready' && !popup.isDestroyed()) {
+        const state = await provider.status(popup.webContents)
+        if (popup.isDestroyed() || popup !== loginWindow) return
+        if (state === 'login' && provider !== deepseek && !loginClicked) {
+          const result = await provider.runPage(popup.webContents, 'login').catch(() => null)
+          loginClicked = result?.state === 'clicked'
+        }
+        if (state === 'ready') {
           await chat.session.flushStorageData()
           popup.destroy()
           await refresh()
         }
         return
       }
-      const state = await status(chat)
-      if (signingOut || closing) return
+      const target = chat
+      const state = await provider.status(target)
+      if (signingOut || closing || switching || target !== chat || loginWindow) return
       if (state === 'ready' || state === 'login') {
         loadingSince = Date.now()
         setAuth(state)
@@ -184,13 +215,29 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
       checking = false
     }
   }
+  async function selectProvider(id) {
+    idle()
+    if (loginWindow || pending) throw new Error('请先完成登录或保存当前文稿')
+    if (typeof id !== 'string' || !Object.hasOwn(providers, id)) throw new Error('未知写稿平台')
+    if (provider === providers[id]) return
+    switching = true
+    try {
+      await persist({ provider: id })
+      mount(providers[id])
+      update({ provider: id, auth: 'checking' })
+      void refresh()
+    } finally {
+      switching = false
+    }
+  }
   async function refresh() {
+    const target = chat
     setAuth('checking')
     loadingSince = Date.now()
     try {
-      await chat.loadURL(HOME)
+      await target.loadURL(provider.HOME)
     } catch {
-      setAuth('offline')
+      if (chat === target && !signingOut) setAuth('offline')
     }
   }
   function login() {
@@ -203,20 +250,21 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
       width: 930,
       height: 700,
       minWidth: 680,
-      title: '登录 DeepSeek',
+      title: '登录 ' + provider.name,
       webPreferences: remote,
       autoHideMenuBar: true,
     })
     loginWindow = popup
-    configureRemote(popup.webContents)
+    loginClicked = false
+    configureRemote(popup.webContents, provider)
     popup.on('closed', () => {
       loginWindow = null
     })
-    popup.loadURL(HOME).catch(() => {
+    popup.loadURL(provider.HOME).catch(() => {
       if (!popup.isDestroyed()) {
         popup.close()
         setAuth('offline')
-        update({ error: '无法连接 DeepSeek，请检查网络后重新登录' })
+        update({ error: `无法连接 ${provider.name}，请检查网络后重新登录` })
       }
     })
   }
@@ -232,7 +280,7 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
       for (const child of BrowserWindow.getAllWindows()) {
         if (child !== window && child.webContents.session === isolated) child.destroy()
       }
-      if (chat.getURL().startsWith(HOME)) {
+      if (chat.getURL().startsWith(provider.HOME)) {
         await chat.executeJavaScriptInIsolatedWorld(101, [{ code: 'sessionStorage.clear()' }]).catch(() => {})
       }
       await chat.loadURL('about:blank')
@@ -274,7 +322,9 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
     if (!retry && pending) throw new Error('请先保存上次生成的文稿')
     const current = new AbortController()
     const snapshot = settings
-    const { skill, root, template } = snapshot
+    const { skill, root, template, effort } = snapshot
+    const { status, generate, LOGIN_REQUIRED } = provider
+    if (!retry && loginWindow) throw new Error(LOGIN_REQUIRED)
     const titles = splitTitles(snapshot.title)
     if (!titles.length) throw new Error('请输入视频标题')
     let completed = 0
@@ -308,7 +358,7 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
           next: project || (await plan(root, title, day)),
           progress: '正在准备',
         })
-        const markdown = await generate(chat, { prompt, skill }, current.signal, (progress) =>
+        const markdown = await generate(chat, { prompt, skill, effort }, current.signal, (progress) =>
           update({ progress }),
         )
         current.signal.throwIfAborted()
@@ -347,17 +397,18 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
       defaultPrompt: DEFAULT_PROMPT,
       pending,
     }),
-    edit: async ({ title, template, stripMarkdown, exactTitle }) => {
+    edit: async ({ title, template, stripMarkdown, exactTitle, effort = settings.effort }) => {
       idle()
       if (pending) throw new Error('请先保存当前文稿')
       if (
         typeof title !== 'string' ||
         typeof template !== 'string' ||
         typeof stripMarkdown !== 'boolean' ||
-        typeof exactTitle !== 'boolean'
+        typeof exactTitle !== 'boolean' ||
+        !['medium', 'low'].includes(effort)
       )
         throw new Error('输入无效')
-      await persist({ title, template, stripMarkdown, exactTitle })
+      await persist({ title, template, stripMarkdown, exactTitle, effort })
     },
     plan: (title) => overview(title),
     reserve,
@@ -408,6 +459,7 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
       }
       return overview()
     },
+    selectProvider,
     login,
     logout,
     refresh: () => {
@@ -427,7 +479,7 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
     cancel: async () => {
       if (!task || pending) return
       task.abort()
-      await runPage(chat, 'stop').catch(() => {})
+      await provider.runPage(chat, 'stop').catch(() => {})
     },
     history: () => history(settings.root),
     read: (name) => openScript(settings.root, name),
@@ -489,5 +541,13 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
   await window.loadFile(local)
   if (show) window.show()
   void refresh()
-  return { window, chat, view }
+  return {
+    window,
+    get chat() {
+      return chat
+    },
+    get view() {
+      return view
+    },
+  }
 }

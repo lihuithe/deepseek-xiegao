@@ -36,12 +36,16 @@ let state = {},
 let planning = false
 let dirty = false,
   saving = false,
-  signingOut = false
+  signingOut = false,
+  switching = false
+const providerName = () =>
+  ({ deepseek: 'DeepSeek', chatgpt: 'ChatGPT', doubao: '豆包' })[state.provider] || 'DeepSeek'
 const inputs = () => ({
   title: $('title').value,
   template: $('template').value,
   stripMarkdown: $('stripMarkdown').checked,
   exactTitle: $('exactTitle').checked,
+  effort: $('effort').value,
 })
 function message(text = '', error = false) {
   $('message').textContent = text
@@ -68,26 +72,46 @@ function resize() {
     .catch(fail)
 }
 function render() {
-  const ready = state.auth === 'ready'
+  const name = providerName()
+  const ready = !switching && state.auth === 'ready'
+  for (const button of document.querySelectorAll('[data-provider]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.provider === state.provider))
+    button.disabled = switching || busy || signingOut || creating || !!state.pending
+  }
+  $('gptSettings').hidden = state.provider !== 'chatgpt'
+  $('doubaoSettings').hidden = state.provider !== 'doubao'
+  $('webLabel').textContent = name + ' 网页'
+  $('loginLabel').textContent = '登录 ' + name
+  $('signoutLabel').textContent = `退出 ${name} 登录？`
   $('auth').textContent = {
-    ready: 'DeepSeek 已登录',
+    ready: name + ' 已登录',
     checking: '正在检查登录',
     login: '未登录',
     offline: '连接失败',
   }[state.auth]
   $('auth').className = 'status ' + state.auth
   $('login').hidden = ready
-  $('login').disabled = busy || signingOut
+  $('login').disabled = busy || signingOut || switching
   $('logout').hidden = !ready
-  $('logout').disabled = busy || signingOut
-  $('webHint').textContent = state.auth === 'offline' ? '连接失败，请重新加载' : '请先登录 DeepSeek'
+  $('logout').disabled = busy || signingOut || switching
+  $('webHint').textContent = state.auth === 'offline' ? '连接失败，请重新加载' : '请先登录 ' + name
   $('hint').textContent = busy
-    ? '正在写稿，可以切换到 DeepSeek 网页查看进度。'
+    ? `正在写稿，可以切换到 ${name} 网页查看进度。`
     : ready
       ? '填写视频标题，生成的口播文稿会显示在这里。'
-      : '登录 DeepSeek，填写视频标题后即可生成口播文稿。'
-  for (const id of ['title', 'template', 'insert', 'reset', 'skill', 'root', 'stripMarkdown', 'exactTitle'])
-    $(id).disabled = busy || creating || (!!state.pending && id !== 'root')
+      : `登录 ${name}，填写视频标题后即可生成口播文稿。`
+  for (const id of [
+    'title',
+    'template',
+    'insert',
+    'reset',
+    'skill',
+    'root',
+    'stripMarkdown',
+    'exactTitle',
+    'effort',
+  ])
+    $(id).disabled = busy || switching || creating || (!!state.pending && id !== 'root')
   const batch = state.total > 1
   $('titleCount').textContent = batch ? `共 ${state.total} 篇` : '每行一个标题'
   $('generateLabel').textContent = batch ? `按顺序生成 ${state.total} 篇文稿` : '生成口播文稿'
@@ -103,7 +127,7 @@ function render() {
   $('root').disabled ||= saving
   $('save').disabled = !dirty || saving
   $('generate').title = !ready
-    ? '请先登录 DeepSeek'
+    ? '请先登录 ' + name
     : !state.size
       ? '请选择 Skill 文件'
       : !inputs().title.trim()
@@ -121,7 +145,8 @@ function render() {
   $('rootpath').textContent = state.root
   $('root').title = state.root
   const next = state.next
-  $('reserve').disabled = busy || creating || planning || !!state.pending || !inputs().title.trim() || !next
+  $('reserve').disabled =
+    busy || switching || creating || planning || !!state.pending || !inputs().title.trim() || !next
   const allReserved = state.total && state.reservedCount === state.total
   $('reserved').hidden = !state.reservedCount || busy
   $('reserved').textContent = batch ? `已创建 ${state.reservedCount}/${state.total}` : '已创建'
@@ -303,6 +328,7 @@ api
     $('template').value = state.template
     $('stripMarkdown').checked = state.stripMarkdown
     $('exactTitle').checked = state.exactTitle
+    $('effort').value = state.effort
     render()
     if (state.pending) display(state.pending)
     new ResizeObserver(resize).observe($('web'))
@@ -318,6 +344,21 @@ api
 document
   .querySelectorAll('[data-tab]')
   .forEach((btn) => (btn.onclick = handle(() => select(btn.dataset.tab))))
+for (const button of document.querySelectorAll('[data-provider]')) {
+  button.onclick = handle(async () => {
+    const id = button.dataset.provider
+    if (id === state.provider || switching) return
+    switching = true
+    render()
+    try {
+      await api.selectProvider(id)
+      message()
+    } finally {
+      switching = false
+      render()
+    }
+  })
+}
 $('refresh').onclick = handle(() => (tab === 'web' ? api.refresh() : select('history')))
 $('login').onclick = handle(() => api.login())
 $('logout').onclick = handle(async () => {
@@ -333,7 +374,7 @@ $('logout').onclick = handle(async () => {
   try {
     if (await api.logout()) {
       if (tab === 'web') await select('preview')
-      message('已退出 DeepSeek，可重新登录其他账号')
+      message(`已退出 ${providerName()}，可重新登录其他账号`)
     }
   } finally {
     signingOut = false
@@ -393,7 +434,7 @@ function changed() {
   refreshPlan().catch(fail)
 }
 $('title').oninput = $('template').oninput = changed
-$('stripMarkdown').onchange = $('exactTitle').onchange = changed
+$('effort').onchange = $('stripMarkdown').onchange = $('exactTitle').onchange = changed
 $('insert').onclick = () => {
   const field = $('template')
   field.setRangeText('{{标题}}', field.selectionStart, field.selectionEnd, 'end')

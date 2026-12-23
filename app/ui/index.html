@@ -13,10 +13,28 @@
   <body>
     <header>
       <img class="brand" src="mark.svg" alt="" /><strong>小黑写稿</strong>
+      <div class="segments" role="group" aria-label="写稿平台">
+        <button data-provider="deepseek" aria-pressed="true">DeepSeek</button>
+        <button data-provider="chatgpt" aria-pressed="false">ChatGPT</button>
+        <button data-provider="doubao" aria-pressed="false">豆包</button>
+      </div>
+      <div id="doubaoSettings" title="每篇发送前自动选择对话和快速" hidden>
+        <span>对话</span><span>快速</span>
+      </div>
+      <div id="gptSettings" hidden>
+        <span>GPT-6.3 Astra</span>
+        <label for="effort">推理强度</label>
+        <select id="effort">
+          <option value="medium">中</option>
+          <option value="low">低</option>
+        </select>
+      </div>
       <div class="spacer"></div>
       <span id="auth" class="status">检查登录状态</span>
       <button id="logout" class="secondary" hidden>退出登录</button>
-      <button id="login" class="primary compact"><i data-icon="login"></i>登录 DeepSeek</button>
+      <button id="login" class="primary compact">
+        <i data-icon="login"></i><span id="loginLabel">登录 DeepSeek</span>
+      </button>
     </header>
     <main>
       <aside>
@@ -92,7 +110,7 @@
         <nav>
           <button data-tab="preview" class="active"><i data-icon="paper"></i>文稿预览</button>
           <button data-tab="history"><i data-icon="history"></i>历史文稿</button>
-          <button data-tab="web"><i data-icon="globe"></i>DeepSeek 网页</button>
+          <button data-tab="web"><i data-icon="globe"></i><span id="webLabel">DeepSeek 网页</span></button>
           <div class="spacer"></div>
           <button id="refresh" title="重新加载" aria-label="重新加载" hidden>
             <i data-icon="refresh"></i>
@@ -166,8 +184,8 @@
       </form>
     </dialog>
     <dialog id="signout">
-      <h2>退出 DeepSeek 登录？</h2>
-      <p>这会清除此应用里的网页登录状态。文稿、提示词和工作目录设置都会保留。</p>
+      <h2 id="signoutLabel">退出登录？</h2>
+      <p>只清除当前平台在本应用中的登录状态。文稿、提示词和工作目录设置都会保留。</p>
       <form method="dialog">
         <button class="secondary" value="cancel">取消</button
         ><button class="primary compact" value="confirm">退出登录</button>

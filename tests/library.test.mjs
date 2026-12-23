@@ -18,7 +18,7 @@ import {
   saveSettings,
   loadSettings,
 } from '../app/library.mjs'
-import { toMarkdown } from '../app/deepseek.mjs'
+import { toMarkdown } from '../app/web-chat.mjs'
 
 async function directory(t) {
   const root = await mkdtemp(join(tmpdir(), 'xiegao-'))
@@ -117,4 +117,22 @@ test('edit conflicts retain external text and do not replace a different project
   await assert.rejects(updateScript(root, change), /原文件/)
   assert.equal(await readFile(file, 'utf8'), '外部改动')
   await assert.rejects(updateScript(root, { ...change, original: '外部改动', file: join(root, '别的文件') }))
+})
+
+test('provider and reasoning preferences migrate, persist and reject unknown values', async (t) => {
+  const temp = await directory(t)
+  const file = join(temp, 'writing.json')
+  const fallback = defaults(temp)
+  await writeFile(file, JSON.stringify({ title: '第一期\n第二期', exactTitle: true, stripMarkdown: true }))
+  const previous = await loadSettings(file, fallback)
+  assert.equal(previous.provider, 'deepseek')
+  assert.equal(previous.effort, 'medium')
+  const changed = { ...previous, provider: 'chatgpt', effort: 'low' }
+  await saveSettings(file, changed)
+  assert.deepEqual(await loadSettings(file, fallback), changed)
+  const doubao = { ...changed, provider: 'doubao' }
+  await saveSettings(file, doubao)
+  assert.deepEqual(await loadSettings(file, fallback), doubao)
+  await writeFile(file, JSON.stringify({ ...previous, provider: 'unknown', effort: 'auto' }))
+  assert.deepEqual(await loadSettings(file, fallback), previous)
 })
