@@ -23,6 +23,7 @@ import {
 import { deepseek } from './deepseek.mjs'
 import { chatgpt } from './chatgpt.mjs'
 import { doubao } from './doubao.mjs'
+import { gemini } from './gemini.mjs'
 import { createDsApi } from './dsapi.mjs'
 import { createKeyStore } from './dsapi-key.mjs'
 import { formatManuscript } from './manuscript.mjs'
@@ -35,6 +36,7 @@ function configureRemote(wc, provider) {
     [chatgpt.HOME]:
       /^https:\/\/(auth\.openai\.com|auth0\.openai\.com|accounts\.google\.com|appleid\.apple\.com|login\.live\.com|login\.microsoftonline\.com)\//,
     [deepseek.HOME]: /^https:\/\/(appleid\.apple\.com|open\.weixin\.qq\.com|accounts\.google\.com)\//,
+    [gemini.HOME]: /^https:\/\/(accounts|gemini|consent|myaccount)\.google\.com\//,
     [doubao.HOME]:
       /^https:\/\/(www\.doubao\.com|passport\.doubao\.com|open\.douyin\.com|open\.feishu\.cn|passport\.feishu\.cn|accounts\.feishu\.cn|open\.weixin\.qq\.com)\//,
   }[provider.HOME]
@@ -64,7 +66,7 @@ export async function createStudio({
   keyStore = createKeyStore(app.getPath('userData'), safeStorage),
 } = {}) {
   const dsapi = createDsApi(keyStore, apiFetch)
-  const providers = { deepseek, chatgpt, doubao, dsapi }
+  const providers = { deepseek, chatgpt, doubao, gemini, dsapi }
   const config = path.join(app.getPath('userData'), 'writing.json')
   // Chromium's file input needs a real file, not a path inside app.asar.
   const builtIn = defaults(downloads, app.isPackaged ? process.resourcesPath : undefined)
@@ -209,6 +211,8 @@ export async function createStudio({
           loginClicked = result?.state === 'clicked'
         }
         if (state === 'ready') {
+          await chat.session.cookies.flushStore()
+          if (popup.isDestroyed() || popup !== loginWindow) return
           await chat.session.flushStorageData()
           popup.destroy()
           await refresh()

@@ -17,6 +17,7 @@
         <button data-provider="deepseek" aria-pressed="true">DeepSeek</button>
         <button data-provider="chatgpt" aria-pressed="false">ChatGPT</button>
         <button data-provider="doubao" aria-pressed="false">豆包</button>
+        <button data-provider="gemini" aria-pressed="false">Gemini</button>
         <button data-provider="dsapi" aria-pressed="false">DSAPI</button>
       </div>
       <div id="apiSettings" title="由模型在思考时按需搜索、阅读网页" hidden>
@@ -28,7 +29,7 @@
       <div id="gptSettings" hidden>
         <span>GPT-6.3 Astra</span>
         <label for="effort">推理强度</label>
-        <select id="effort">
+        <select id="effort" title="推理强度">
           <option value="medium">中</option>
           <option value="low">低</option>
         </select>

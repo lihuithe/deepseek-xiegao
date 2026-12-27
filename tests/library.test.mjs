@@ -168,6 +168,9 @@ test('provider and reasoning preferences migrate, persist and reject unknown val
   const doubao = { ...changed, provider: 'doubao' }
   await saveSettings(file, doubao)
   assert.deepEqual(await loadSettings(file, fallback), doubao)
+  const gemini = { ...changed, provider: 'gemini' }
+  await saveSettings(file, gemini)
+  assert.deepEqual(await loadSettings(file, fallback), gemini)
   await writeFile(file, JSON.stringify({ ...previous, provider: 'unknown', effort: 'auto' }))
   assert.deepEqual(await loadSettings(file, fallback), previous)
 })

@@ -50,7 +50,8 @@ export async function loadSettings(file, fallback) {
     for (const key of ['stripMarkdown', 'exactTitle', 'inlineSkill']) {
       if (typeof saved[key] === 'boolean') settings[key] = saved[key]
     }
-    if (['deepseek', 'chatgpt', 'doubao', 'dsapi'].includes(saved.provider)) settings.provider = saved.provider
+    if (['deepseek', 'chatgpt', 'doubao', 'gemini', 'dsapi'].includes(saved.provider))
+      settings.provider = saved.provider
     if (['medium', 'low'].includes(saved.effort)) settings.effort = saved.effort
     // Older versions cached the absolute Downloads path, even for the default.
     const legacyDefault = path.join(fallback.root, SKILL_NAME)

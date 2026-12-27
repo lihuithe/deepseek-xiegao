@@ -39,7 +39,9 @@ let dirty = false,
   signingOut = false,
   switching = false
 const providerName = () =>
-  ({ deepseek: 'DeepSeek', chatgpt: 'ChatGPT', doubao: '豆包', dsapi: 'DSAPI' })[state.provider] || 'DeepSeek'
+  ({ deepseek: 'DeepSeek', chatgpt: 'ChatGPT', doubao: '豆包', gemini: 'Gemini', dsapi: 'DSAPI' })[
+    state.provider
+  ] || 'DeepSeek'
 const inputs = () => ({
   title: $('title').value,
   template: $('template').value,

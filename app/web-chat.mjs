@@ -34,12 +34,19 @@ function insertPrompt(editor, { prompt, inlineSkill }) {
   return document.execCommand('insertText', false, prompt)
 }
 
-export function createChat({ name, HOME, partition, onPage, configure }) {
+export function createChat({
+  name,
+  HOME,
+  partition,
+  onPage,
+  configure,
+  matchesPage = (url) => url.startsWith(HOME),
+}) {
   const LOGIN_REQUIRED = `请先登录 ${name}，再点击生成`
   return { name, HOME, partition, LOGIN_REQUIRED, runPage, status, generate }
 
   async function runPage(wc, action, data = {}) {
-    if (wc.isDestroyed() || !wc.getURL().startsWith(HOME)) return { state: 'outside' }
+    if (wc.isDestroyed() || !matchesPage(wc.getURL())) return { state: 'outside' }
     const args = JSON.stringify([new URL(HOME).origin, action, data])
     const result = await wc.executeJavaScriptInIsolatedWorld(101, [
       { code: `(${onPage.toString()})(...${args}, ${insertPrompt.toString()})` },
@@ -64,7 +71,7 @@ export function createChat({ name, HOME, partition, onPage, configure }) {
         nodeId: root.nodeId,
         selector: `[data-xiegao-upload="${marker}"]`,
       })
-      if (!nodeId || !wc.getURL().startsWith(HOME)) throw new Error(`未找到 ${name} 文件上传框`)
+      if (!nodeId || !matchesPage(wc.getURL())) throw new Error(`未找到 ${name} 文件上传框`)
       signal.throwIfAborted()
       await debug.sendCommand('DOM.setFileInputFiles', { nodeId, files: [skill] })
     } finally {

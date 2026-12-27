@@ -177,6 +177,12 @@ header button,
     margin: 0;
   }
 }
+@media (max-width: 1060px) {
+  #gptSettings label {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+}
 .brand {
   width: 32px;
   height: 32px;
