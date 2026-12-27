@@ -1,5 +1,5 @@
 // This function is serialized into the isolated world of the ChatGPT web view.
-export function onPage(origin, action, data) {
+export function onPage(origin, action, data, insertPrompt) {
   if (location.origin !== origin) return { state: 'outside' }
   const all = (selector, root = document) => Array.from(root.querySelectorAll(selector))
   const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
@@ -207,28 +207,28 @@ export function onPage(origin, action, data) {
     (el) =>
       form.contains(el) && /^(移除|删除文件|remove (?:file )?)/i.test(label(el)) && !editor.contains(el),
   )
+  if ((data.inlineSkill || action === 'prepare') && attachments.length)
+    return failure('ChatGPT 中已有附件，请移除后再生成')
   if (action === 'prepare') {
-    if (attachments.length) return failure('ChatGPT 中已有附件，请移除后再生成')
-    const files = all('input[type=file]:not(:disabled)').filter(
-      (el) => !el.accept || /text\/|markdown|\.md\b|\.txt\b|\*\/\*/i.test(el.accept),
-    )
-    const file =
-      files.find(
-        (el) =>
-          el.id === 'upload-files' ||
-          /附加文件|添加文件|上传文件|attach files?|upload files?/i.test(label(el)),
-      ) ||
-      files.find((el) => form.contains(el)) ||
-      (files.length === 1 && files[0])
-    if (!file) return waiting
+    if (!data.inlineSkill) {
+      const files = all('input[type=file]:not(:disabled)').filter(
+        (el) => !el.accept || /text\/|markdown|\.md\b|\.txt\b|\*\/\*/i.test(el.accept),
+      )
+      const file =
+        files.find(
+          (el) =>
+            el.id === 'upload-files' ||
+            /附加文件|添加文件|上传文件|attach files?|upload files?/i.test(label(el)),
+        ) ||
+        files.find((el) => form.contains(el)) ||
+        (files.length === 1 && files[0])
+      if (!file) return waiting
+      file.setAttribute('data-xiegao-upload', data.marker)
+    }
     if (editorText().trim()) {
       if (normalize(editorText()) !== normalize(data.prompt))
         return failure('ChatGPT 有未发送的文字，请清空后重试')
-    } else {
-      editor.focus()
-      if (!document.execCommand('insertText', false, data.prompt)) return failure('无法填写 ChatGPT 提示词')
-    }
-    file.setAttribute('data-xiegao-upload', data.marker)
+    } else if (!insertPrompt(editor, data)) return failure('无法填写 ChatGPT 提示词')
     return { state: 'prepared' }
   }
   const send = buttons.find(
@@ -237,33 +237,36 @@ export function onPage(origin, action, data) {
       (el.dataset.testid === 'send-button' ||
         /^(发送(提示|消息|提示词)?|send( prompt| message)?)$/i.test(label(el))),
   )
-  const name = data.name.normalize()
-  // ChatGPT may append a numeric suffix to an uploaded filename it has seen before.
-  const fileMatches = (value) => {
-    const filename = value
-      .trim()
-      .normalize()
-      .replace(/^(?:移除|删除文件|remove (?:file )?)\s*/i, '')
-    return filename === name || filename.replace(/\s*[（(]\d+[)）](?=\.md$)/i, '') === name
+  if (!data.inlineSkill) {
+    const name = data.name.normalize()
+    // ChatGPT may append a numeric suffix to an uploaded filename it has seen before.
+    const fileMatches = (value) => {
+      const filename = value
+        .trim()
+        .normalize()
+        .replace(/^(?:移除|删除文件|remove (?:file )?)\s*/i, '')
+      return filename === name || filename.replace(/\s*[（(]\d+[)）](?=\.md$)/i, '') === name
+    }
+    if (attachments.length > 1) return failure('ChatGPT 中有多份附件，已停止发送')
+    const attached = attachments.length
+      ? fileMatches(label(attachments[0]))
+      : all('[title], [aria-label], span', form).some(
+          (el) =>
+            visible(el) &&
+            !el.contains(editor) &&
+            !editor.contains(el) &&
+            [el.title, label(el), el.textContent].some((value) => value && fileMatches(value)),
+        )
+    const busy = find('[role=progressbar], [aria-busy=true], [data-loading=true]', form)
+    if (!attached || busy) return waiting
   }
-  if (attachments.length > 1) return failure('ChatGPT 中有多份附件，已停止发送')
-  const attached = attachments.length
-    ? fileMatches(label(attachments[0]))
-    : all('[title], [aria-label], span', form).some(
-        (el) =>
-          visible(el) &&
-          !el.contains(editor) &&
-          !editor.contains(el) &&
-          [el.title, label(el), el.textContent].some((value) => value && fileMatches(value)),
-      )
-  const busy = find('[role=progressbar], [aria-busy=true], [data-loading=true]', form)
   if (normalize(editorText()) !== normalize(data.prompt))
     return failure('ChatGPT 输入框内容已更改，未发送提示词')
-  if (!attached || busy || !send || disabled(send)) return waiting
+  if (!send || disabled(send)) return waiting
   if (action === 'send') {
     const keys = turns.map(key)
     send.click()
     return { state: 'sent', keys }
   }
-  return { state: 'attached' }
+  return { state: 'sendable' }
 }

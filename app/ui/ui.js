@@ -39,12 +39,13 @@ let dirty = false,
   signingOut = false,
   switching = false
 const providerName = () =>
-  ({ deepseek: 'DeepSeek', chatgpt: 'ChatGPT', doubao: '豆包' })[state.provider] || 'DeepSeek'
+  ({ deepseek: 'DeepSeek', chatgpt: 'ChatGPT', doubao: '豆包', dsapi: 'DSAPI' })[state.provider] || 'DeepSeek'
 const inputs = () => ({
   title: $('title').value,
   template: $('template').value,
   stripMarkdown: $('stripMarkdown').checked,
   exactTitle: $('exactTitle').checked,
+  inlineSkill: $('inlineSkill').checked,
   effort: $('effort').value,
 })
 function message(text = '', error = false) {
@@ -61,6 +62,7 @@ const handle =
       .catch(fail)
 
 function resize() {
+  if (state.provider === 'dsapi') return
   const { x, y, width, height } = $('web').getBoundingClientRect()
   const show = tab === 'web' && state.auth === 'ready' && !document.querySelector('dialog[open]')
   api
@@ -73,6 +75,7 @@ function resize() {
 }
 function render() {
   const name = providerName()
+  const direct = state.provider === 'dsapi'
   const ready = !switching && state.auth === 'ready'
   for (const button of document.querySelectorAll('[data-provider]')) {
     button.setAttribute('aria-pressed', String(button.dataset.provider === state.provider))
@@ -80,26 +83,40 @@ function render() {
   }
   $('gptSettings').hidden = state.provider !== 'chatgpt'
   $('doubaoSettings').hidden = state.provider !== 'doubao'
-  $('webLabel').textContent = name + ' 网页'
+  $('apiSettings').hidden = $('apiPanel').hidden = $('configureKey').hidden = !direct
+  $('disconnected').hidden = direct
+  $('configureKey').textContent = ready ? '管理 API Key' : '配置 API Key'
+  $('configureKey').className = ready ? 'secondary' : 'primary compact'
+  $('configureKey').disabled = busy || switching || creating || state.auth === 'checking'
+  $('apiHint').textContent = ready ? '等待生成文稿' : '请先在右上角配置 API Key'
+  $('webLabel').textContent = direct ? '生成进度' : name + ' 网页'
   $('loginLabel').textContent = '登录 ' + name
   $('signoutLabel').textContent = `退出 ${name} 登录？`
-  $('auth').textContent = {
-    ready: name + ' 已登录',
-    checking: '正在检查登录',
-    login: '未登录',
-    offline: '连接失败',
-  }[state.auth]
+  $('auth').textContent = direct
+    ? {
+        ready: '已配置 API Key',
+        checking: '正在检查密钥',
+        login: '未配置 API Key',
+      }[state.auth]
+    : {
+        ready: name + ' 已登录',
+        checking: '正在检查登录',
+        login: '未登录',
+        offline: '连接失败',
+      }[state.auth]
   $('auth').className = 'status ' + state.auth
-  $('login').hidden = ready
+  $('login').hidden = direct || ready
   $('login').disabled = busy || signingOut || switching
-  $('logout').hidden = !ready
+  $('logout').hidden = direct || !ready
   $('logout').disabled = busy || signingOut || switching
   $('webHint').textContent = state.auth === 'offline' ? '连接失败，请重新加载' : '请先登录 ' + name
   $('hint').textContent = busy
-    ? `正在写稿，可以切换到 ${name} 网页查看进度。`
+    ? `正在写稿，可以切换到「${$('webLabel').textContent}」查看进度。`
     : ready
       ? '填写视频标题，生成的口播文稿会显示在这里。'
-      : `登录 ${name}，填写视频标题后即可生成口播文稿。`
+      : direct
+        ? '请先在右上角配置 DeepSeek 官方 API Key。'
+        : `登录 ${name}，填写视频标题后即可生成口播文稿。`
   for (const id of [
     'title',
     'template',
@@ -109,6 +126,7 @@ function render() {
     'root',
     'stripMarkdown',
     'exactTitle',
+    'inlineSkill',
     'effort',
   ])
     $(id).disabled = busy || switching || creating || (!!state.pending && id !== 'root')
@@ -127,7 +145,9 @@ function render() {
   $('root').disabled ||= saving
   $('save').disabled = !dirty || saving
   $('generate').title = !ready
-    ? '请先登录 ' + name
+    ? direct
+      ? '请先配置 API Key'
+      : '请先登录 ' + name
     : !state.size
       ? '请选择 Skill 文件'
       : !inputs().title.trim()
@@ -135,7 +155,7 @@ function render() {
         : '⌘ Enter'
   $('cancel').hidden = !busy || !!state.pending
   $('retry').hidden = busy || !state.pending
-  $('refresh').hidden = tab === 'preview' || busy
+  $('refresh').hidden = tab === 'preview' || busy || (direct && tab === 'web')
   $('filename').textContent = state.skill?.split('/').pop()
   $('skill').title = state.skill
   $('filesize').textContent = state.size
@@ -285,9 +305,18 @@ async function start(retry = false) {
     if (!retry) {
       await api.edit(inputs())
       display(null)
+      if (state.provider === 'dsapi') {
+        $('apiEmpty').hidden = true
+        $('apiLive').hidden = false
+        $('apiText').textContent = ''
+        $('apiTitle').textContent = '准备生成文稿'
+        $('apiProgress').textContent = ''
+        $('apiUsage').textContent = ''
+      }
       await select('web')
     }
     const doc = await (retry ? api.retry() : api.generate())
+    if (state.provider === 'dsapi') $('apiProgress').textContent = '已保存 · 以下为生成原文'
     state.pending = null
     display(doc)
     await select('preview')
@@ -295,6 +324,7 @@ async function start(retry = false) {
     else if (doc.remaining) message(`已保存当前文稿，还有 ${doc.remaining} 篇可继续生成`)
     else message(`已保存至 ${doc.day}第 ${doc.number} 条目录`)
   } catch (error) {
+    if (state.provider === 'dsapi') $('apiProgress').textContent = error.message
     if (state.pending) await select('preview')
     fail(error)
   } finally {
@@ -305,7 +335,24 @@ async function start(retry = false) {
   }
 }
 
-api.listen(({ saved, remaining, ...patch }) => {
+api.listen(({ saved, remaining, apiText, apiUsage, ...patch }) => {
+  if (apiText !== undefined) {
+    if (apiUsage) {
+      const { searches, pages } = apiUsage
+      $('apiUsage').textContent =
+        searches || pages ? ` · 搜索 ${searches} 次 · 读取网页 ${pages} 次` : ' · 本篇未调用联网工具'
+    }
+    const text = $('apiText')
+    const follow = text.scrollHeight - text.scrollTop - text.clientHeight < 60
+    text.textContent = apiText
+    if (follow) text.scrollTop = text.scrollHeight
+    return
+  }
+  if (patch.provider) {
+    $('apiEmpty').hidden = false
+    $('apiLive').hidden = true
+    $('apiText').textContent = ''
+  }
   if (saved) display(saved)
   if (remaining !== undefined) {
     $('title').value = remaining
@@ -315,6 +362,14 @@ api.listen(({ saved, remaining, ...patch }) => {
   if (patch.error) message(patch.error, true)
   if (patch.progress) {
     const stage = state.stage
+    if (state.provider === 'dsapi') {
+      if (patch.stage) {
+        $('apiTitle').textContent = stage.title
+        $('apiUsage').textContent = ''
+        $('apiText').textContent = ''
+      }
+      $('apiProgress').textContent = patch.progress
+    }
     message(stage?.total > 1 ? `第 ${stage.index}/${stage.total} 篇 · ${patch.progress}` : patch.progress)
     $('cancel').disabled = patch.progress === '正在保存文稿'
   }
@@ -328,6 +383,7 @@ api
     $('template').value = state.template
     $('stripMarkdown').checked = state.stripMarkdown
     $('exactTitle').checked = state.exactTitle
+    $('inlineSkill').checked = state.inlineSkill
     $('effort').value = state.effort
     render()
     if (state.pending) display(state.pending)
@@ -360,6 +416,54 @@ for (const button of document.querySelectorAll('[data-provider]')) {
   })
 }
 $('refresh').onclick = handle(() => (tab === 'web' ? api.refresh() : select('history')))
+let removingKey = false
+function resetKeyForm() {
+  removingKey = false
+  $('removeKey').textContent = '清除密钥'
+  $('keyNote').hidden = true
+  $('saveKey').disabled = !$('apiKey').value.trim()
+}
+$('configureKey').onclick = () => {
+  const configured = state.auth === 'ready'
+  $('apiKey').placeholder = configured ? '输入新密钥以替换已保存的密钥' : '粘贴 DeepSeek API Key'
+  $('removeKey').hidden = !configured
+  resetKeyForm()
+  $('keyDialog').showModal()
+}
+$('apiKey').oninput = resetKeyForm
+$('cancelKey').onclick = () => $('keyDialog').close()
+$('keyDialog').onclose = () => {
+  $('apiKey').value = ''
+}
+async function saveKey(value) {
+  const dialog = $('keyDialog')
+  $('keyForm').inert = $('apiKey').disabled = true
+  dialog.oncancel = (event) => event.preventDefault()
+  try {
+    await api.setApiKey(value)
+    dialog.close()
+    message(value === null ? '已清除本机 API Key' : '已加密保存 API Key')
+  } catch (error) {
+    $('keyNote').hidden = false
+    $('keyNote').textContent = error.message
+  } finally {
+    $('keyForm').inert = $('apiKey').disabled = false
+    dialog.oncancel = null
+  }
+}
+$('keyForm').onsubmit = (event) => {
+  event.preventDefault()
+  if (!$('saveKey').disabled) void saveKey($('apiKey').value.trim())
+}
+$('removeKey').onclick = () => {
+  if (removingKey) return void saveKey(null)
+  removingKey = true
+  $('apiKey').value = ''
+  $('saveKey').disabled = true
+  $('removeKey').textContent = '确认清除'
+  $('keyNote').hidden = false
+  $('keyNote').textContent = '清除本机密钥后，需重新填写才能使用 DSAPI。'
+}
 $('login').onclick = handle(() => api.login())
 $('logout').onclick = handle(async () => {
   const dialog = $('signout')
@@ -434,7 +538,7 @@ function changed() {
   refreshPlan().catch(fail)
 }
 $('title').oninput = $('template').oninput = changed
-$('effort').onchange = $('stripMarkdown').onchange = $('exactTitle').onchange = changed
+for (const key of ['effort', 'stripMarkdown', 'exactTitle', 'inlineSkill']) $(key).onchange = changed
 $('insert').onclick = () => {
   const field = $('template')
   field.setRangeText('{{标题}}', field.selectionStart, field.selectionEnd, 'end')

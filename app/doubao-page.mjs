@@ -1,5 +1,5 @@
 // Serialized into an isolated world. Only the selected site's own composer is controlled.
-export function onPage(origin, action, data) {
+export function onPage(origin, action, data, insertPrompt) {
   if (location.origin !== origin) return { state: 'outside' }
   const all = (selector, root = document) => Array.from(root.querySelectorAll(selector))
   const visible = (el) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden'
@@ -63,12 +63,40 @@ export function onPage(origin, action, data) {
     return fail('豆包提示需要付费或消耗积分，请检查网页')
   const list = find('[data-testid=message-list]')
   const messages = list ? all('[data-testid=receive_message], [data-message-role=assistant]', list) : []
-  const sent = list && all('[data-testid=send_message] [data-testid=message_text_content]', list).at(-1)
   const key = (el) => el.dataset.messageId || el.closest('[data-message-id]')?.dataset.messageId || 'reply'
   if (action === 'output') {
-    const local = /^\/chat\/(?:local_.*)?$/.test(location.pathname)
-    if (sent && normalize(text(sent)) !== normalize(data.prompt)) return fail('豆包对话已变化，未保存本篇')
+    const local = /^\/chat(?:\/(?:local_.*)?)?$/.test(location.pathname)
+    const turns = list ? all('[data-testid=send_message]', list) : []
+    const sent = turns.at(-1)
+    // The editor was checked in full before sending. The rendered bubble can
+    // contain Markdown decoration, injected controls and extra line breaks.
+    const compact = (value) => value.normalize().replace(/[\s\u200b-\u200f\ufeff]/gu, '')
+    const matchesPrompt = () => {
+      const pieces = all('[data-testid=message_text_content]', sent)
+      const copies = pieces.map((piece) => {
+        const copy = piece.cloneNode(true)
+        copy.querySelectorAll('button,[role=button],svg,[aria-hidden=true]').forEach((el) => el.remove())
+        return copy
+      })
+      const displayed = () => compact(copies.map((el) => el.textContent).join(''))
+      const expected = compact(data.prompt)
+      if (displayed() === expected) return true
+      // Doubao turns **words** into <strong>words</strong>. Restore the
+      // delimiters on detached copies, retaining the entire prompt comparison.
+      for (const copy of copies) {
+        for (const bold of copy.querySelectorAll('strong,b')) bold.replaceWith('**' + bold.textContent + '**')
+      }
+      return displayed() === expected
+    }
+    const path = local ? '/' : location.pathname
+    const failed = !!list?.querySelector('[data-testid=message_box_failed_icon]')
     const reply = messages.filter((m) => !data.keys.includes(key(m))).at(-1)
+    const pending =
+      stop ||
+      reply?.matches('[data-streaming=true]') ||
+      reply?.querySelector('[data-streaming=true],[data-testid=message_loading]')
+    if (sent && (turns.length !== 1 || !matchesPrompt()))
+      return { state: 'output', path, failed, unmatched: true, processing: !!pending }
     const blocks = reply
       ? all('[data-testid=message_text_content]', reply).filter(
           (el) =>
@@ -78,11 +106,10 @@ export function onPage(origin, action, data) {
         )
       : []
     const count = blocks.map(text).join('').replace(/\s/g, '').length
-    const pending = reply?.querySelector('[data-streaming=true],[data-testid=message_loading]')
     const actions = reply?.querySelector(
       '[data-testid=message_action_copy], [data-testid=message_action_regenerate]',
     )
-    const done = !!(sent && reply && count && actions && !pending && !stop && !local)
+    const done = !!(sent && reply && count && actions && !pending && !local)
     let html = null
     if (done) {
       html = blocks
@@ -90,7 +117,7 @@ export function onPage(origin, action, data) {
           const copy = block.cloneNode(true)
           copy
             .querySelectorAll(
-              'button,svg,[hidden],[aria-hidden=true],[data-testid*=citation],[data-testid=suggest_message_list]',
+              'button,svg,[hidden],[aria-hidden=true],[data-testid*=citation],[data-message-reference=search],[data-testid=suggest_message_list]',
             )
             .forEach((el) => el.remove())
           return copy.innerHTML
@@ -103,8 +130,8 @@ export function onPage(origin, action, data) {
       id: reply && key(reply),
       count,
       html,
-      path: local ? '/' : location.pathname,
-      failed: !!list?.querySelector('[data-testid=message_box_failed_icon]'),
+      path,
+      failed,
     }
   }
   if (!account) return waiting
@@ -146,46 +173,44 @@ export function onPage(origin, action, data) {
   if (!editor) return waiting
   const current = () => normalize(editor.value ?? editor.innerText)
   const attachments = all('[data-testid=attachment_file_item]', input).filter(visible)
+  if ((data.inlineSkill || action === 'prepare') && attachments.length)
+    return fail('豆包中已有附件，请移除后再生成')
   if (action === 'prepare') {
-    if (attachments.length) return fail('豆包中已有附件，请移除后再生成')
-    const file = all('input[type=file]:not(:disabled)').find((el) =>
-      /\.md\b|markdown|text\/\*/i.test(el.accept),
-    )
-    if (!file) {
-      find('[data-testid=upload_file_button]', input)?.click()
-      return waiting
+    if (!data.inlineSkill) {
+      const file = all('input[type=file]:not(:disabled)').find((el) =>
+        /\.md\b|markdown|text\/\*/i.test(el.accept),
+      )
+      if (!file) {
+        find('[data-testid=upload_file_button]', input)?.click()
+        return waiting
+      }
+      file.setAttribute('data-xiegao-upload', data.marker)
     }
     if (current() && current() !== normalize(data.prompt)) return fail('豆包中有未发送的草稿，请清空后重试')
-    if (!current()) {
-      editor.focus()
-      if (!document.execCommand('insertText', false, data.prompt)) return fail('无法填写豆包提示词')
-    }
-    file.setAttribute('data-xiegao-upload', data.marker)
+    if (!current() && !insertPrompt(editor, data)) return fail('无法填写豆包提示词')
     return { state: 'prepared' }
   }
   const send = find('[data-testid=chat_input_send_button],button[aria-label="发送"]', input)
-  if (attachments.length > 1) return fail('豆包中有多份附件，未发送')
-  const file = attachments[0]
-  if (!file) return waiting
-  const filename = find('[data-testid=message_nested_content_file_name]', file)
-  if (text(filename).normalize() !== data.name.normalize()) return waiting
-  if (/上传失败|解析失败|重新上传|文件不支持/.test(text(file))) return fail('豆包未能解析 Skill')
-  const stage = text(file).replace(text(filename), '')
-  const busy =
-    find('[role=progressbar],[aria-busy=true],[data-loading=true]', file) ||
-    /上传中|正在上传|解析中|正在解析|处理中|上传排队|%|uploading|processing|parsing/i.test(stage)
-  if (
-    !send ||
-    disabled(send) ||
-    busy ||
-    !/(?:markdown|\bmd\b)/i.test(stage) ||
-    current() !== normalize(data.prompt)
-  )
-    return waiting
+  if (!data.inlineSkill) {
+    if (attachments.length > 1) return fail('豆包中有多份附件，未发送')
+    const file = attachments[0]
+    if (!file) return waiting
+    const filename = find('[data-testid=message_nested_content_file_name]', file)
+    if (text(filename).normalize() !== data.name.normalize()) return waiting
+    if (/上传失败|解析失败|重新上传|文件不支持/.test(text(file))) return fail('豆包未能解析 Skill')
+    const stage = text(file).replace(text(filename), '')
+    const busy =
+      find('[role=progressbar],[aria-busy=true],[data-loading=true]', file) ||
+      /上传中|正在上传|解析中|正在解析|处理中|上传排队|%|uploading|processing|parsing/i.test(stage)
+    if (busy || !/(?:markdown|\bmd\b)/i.test(stage)) return waiting
+  }
+  if (current() !== normalize(data.prompt))
+    return fail('豆包输入框未保留完整提示词，请检查字数限制。未发送。')
+  if (!send || disabled(send)) return waiting
   if (action === 'send') {
     const keys = messages.map(key)
     send.click()
     return { state: 'sent', keys }
   }
-  return { state: 'attached' }
+  return { state: 'sendable' }
 }

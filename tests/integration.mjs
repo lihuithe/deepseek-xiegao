@@ -70,18 +70,20 @@ async function test() {
   await writeFile(oldPath, 'legacy copy must not be uploaded')
   await writeFile(join(temp, 'writing.json'), JSON.stringify({ skill: oldPath }))
   let signedIn = false
+  let page = fixture
   session.fromPartition(partition).protocol.handle('https', (request) => {
     const url = new URL(request.url)
     if (url.pathname === '/sign_in')
       return new Response('<p>登录</p>', { headers: { 'content-type': 'text/html' } })
     if (!signedIn) return Response.redirect(home + 'sign_in')
-    return new Response(fixture, { headers: { 'content-type': 'text/html' } })
+    return new Response(page, { headers: { 'content-type': 'text/html' } })
   })
   const { window, chat } = await createStudio({ downloads, show: false })
   const ui = (code) => window.webContents.executeJavaScript(code)
   const web = (code) => chat.executeJavaScript(code)
   await until(() => ui('state.auth === "login"'))
   assert.equal(await ui('state.skill'), skill)
+  assert.equal(await ui('$("inlineSkill").checked'), false)
   await ui('$("title").value="模拟视频"; changed()')
   await until(() => ui('!$("reserve").disabled'))
   assert.equal(await ui('$("generate").disabled'), true)
@@ -222,6 +224,20 @@ async function test() {
   assert.equal(await web('JSON.parse(sessionStorage.getItem("sent")).length'), 11)
   assert.equal(JSON.parse(await readFile(join(temp, 'writing.json'), 'utf8')).title, '中途取消\n未发送')
   console.log('✓ 未预建时自动建目录、中途取消保留已保存稿及剩余标题')
+  page = fixture.replace('</script>', 'file.remove(); send.disabled=false;</script>')
+  await ui('$("title").value="纯文本"; $("template").value="写{{标题}}"; $("inlineSkill").click()')
+  await ui('start()')
+  assert.equal(await web('window.uploadedSkill'), undefined)
+  assert.deepEqual(await web('window.sent'), [
+    'true',
+    'true',
+    '写纯文本\n-\n硬核李奥深度内容生产skill.md\n\n' + source.replace(/\r\n?/g, '\n'),
+  ])
+  const settings = JSON.parse(await readFile(join(temp, 'writing.json'), 'utf8'))
+  assert.equal(settings.inlineSkill, true)
+  assert.equal(settings.template, '写{{标题}}')
+  assert.equal(await ui('current.name'), dayLabel() + '15-纯文本')
+  console.log('✓ DeepSeek 无上传控件时拼接内置 Skill 全文，保留模板并记住开关')
   assert.deepEqual(shown, [], 'The isolated test must not display a window')
   window.destroy()
 }

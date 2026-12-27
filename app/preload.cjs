@@ -11,6 +11,7 @@ for (const method of [
   'choose',
   'plan',
   'selectProvider',
+  'setApiKey',
   'login',
   'refresh',
   'bounds',

@@ -83,17 +83,27 @@ export function onPage(origin, action, data) {
     return { state: 'waiting' }
   }
   if (!selected) return { state: 'error', message: '深度思考未开启，已停止发送。请检查网页后重试。' }
+  if (
+    data.inlineSkill &&
+    (all('input[type=file]').some((el) => el.files?.length) ||
+      controls.some((el) => /移除附件|删除附件|删除文件|remove (file|attachment)/i.test(label(el))))
+  ) {
+    return { state: 'error', message: 'DeepSeek 中已有附件，请移除后再生成' }
+  }
   if (action === 'prepare') {
-    const files = all('input[type="file"]:not(:disabled)').filter(
-      (el) => !el.accept || /(\.md\b|markdown|text\/|\.txt\b|\*\/\*)/i.test(el.accept),
-    )
-    const input =
-      files.find((el) =>
-        all('svg path', el.parentElement).some((p) => p.getAttribute('d')?.startsWith('M5.5498')),
-      ) ||
-      files.find((el) => /markdown|\.md\b|\.txt\b/i.test(el.accept)) ||
-      files[0]
-    if (!input) return { state: 'loading' }
+    if (!data.inlineSkill) {
+      const files = all('input[type="file"]:not(:disabled)').filter(
+        (el) => !el.accept || /(\.md\b|markdown|text\/|\.txt\b|\*\/\*)/i.test(el.accept),
+      )
+      const input =
+        files.find((el) =>
+          all('svg path', el.parentElement).some((p) => p.getAttribute('d')?.startsWith('M5.5498')),
+        ) ||
+        files.find((el) => /markdown|\.md\b|\.txt\b/i.test(el.accept)) ||
+        files[0]
+      if (!input) return { state: 'loading' }
+      input.setAttribute('data-xiegao-upload', data.marker)
+    }
     if (editor.value.trim() && editor.value !== data.prompt) {
       return { state: 'error', message: '网页里有未发送的文字，请清空后重试' }
     }
@@ -104,46 +114,52 @@ export function onPage(origin, action, data) {
       new InputEvent('input', { bubbles: true, inputType: 'insertText', data: data.prompt }),
     )
     editor.dispatchEvent(new Event('change', { bubbles: true }))
-    input.setAttribute('data-xiegao-upload', data.marker)
     return { state: 'prepared' }
   }
 
-  // Match the attachment card, not just the file input's local value.
-  const name = data.name.normalize()
-  const match = (text) => {
-    const value = text?.trim().normalize()
-    return (
-      value === name ||
-      (value?.length >= 5 && /(\.\.\.|…)$/.test(value) && name.startsWith(value.replace(/(\.\.\.|…)$/, '')))
-    )
+  if (data.inlineSkill) {
+    if (editor.value !== data.prompt)
+      return { state: 'error', message: 'DeepSeek 输入框未保留完整提示词，请检查字数限制。未发送。' }
+    if (!enabled) return { state: 'waiting' }
+  } else {
+    // Match the attachment card, not just the file input's local value.
+    const name = data.name.normalize()
+    const match = (text) => {
+      const value = text?.trim().normalize()
+      return (
+        value === name ||
+        (value?.length >= 5 && /(\.\.\.|…)$/.test(value) && name.startsWith(value.replace(/(\.\.\.|…)$/, '')))
+      )
+    }
+    const file = all('div,span,p,[title]')
+      .reverse()
+      .find(
+        (el) =>
+          visible(el) && (match(el.title) || match(el.textContent)) && !el.closest('textarea,nav,aside'),
+      )
+    let container = file
+    for (let i = 0; container && i < 4; i++) {
+      const parent = container.parentElement
+      if (!parent || parent.querySelector('textarea') || parent.textContent.length > name.length + 180) break
+      container = parent
+    }
+    const nearby = container?.textContent.replace(data.name, '') || ''
+    if (
+      /上传失败|解析失败|不支持该文件|upload failed|parse failed/i.test(
+        nearby + (document.querySelector('[role=alert]')?.textContent || ''),
+      )
+    ) {
+      return { state: 'error', message: 'Skill 上传或解析失败，请检查网页提示' }
+    }
+    const busy =
+      container?.querySelector('[aria-busy=true],[role=progressbar],[data-loading=true]') ||
+      /正在上传|上传中|正在解析|解析中|uploading|parsing|processing/i.test(nearby)
+    if (!enabled || !file || busy || editor.value !== data.prompt) return { state: 'uploading' }
   }
-  const file = all('div,span,p,[title]')
-    .reverse()
-    .find(
-      (el) => visible(el) && (match(el.title) || match(el.textContent)) && !el.closest('textarea,nav,aside'),
-    )
-  let container = file
-  for (let i = 0; container && i < 4; i++) {
-    const parent = container.parentElement
-    if (!parent || parent.querySelector('textarea') || parent.textContent.length > name.length + 180) break
-    container = parent
-  }
-  const nearby = container?.textContent.replace(data.name, '') || ''
-  if (
-    /上传失败|解析失败|不支持该文件|upload failed|parse failed/i.test(
-      nearby + (document.querySelector('[role=alert]')?.textContent || ''),
-    )
-  ) {
-    return { state: 'error', message: 'Skill 上传或解析失败，请检查网页提示' }
-  }
-  const busy =
-    container?.querySelector('[aria-busy=true],[role=progressbar],[data-loading=true]') ||
-    /正在上传|上传中|正在解析|解析中|uploading|parsing|processing/i.test(nearby)
-  if (!enabled || !file || busy || editor.value !== data.prompt) return { state: 'uploading' }
   if (action === 'send') {
     const keys = items.map(key)
     send.click()
     return { state: 'sent', keys }
   }
-  return { state: 'attached' }
+  return { state: 'sendable' }
 }

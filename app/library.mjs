@@ -35,6 +35,7 @@ export function defaults(downloads, skillDirectory = projectRoot) {
     effort: 'medium',
     stripMarkdown: false,
     exactTitle: false,
+    inlineSkill: false,
     projects: [],
   }
 }
@@ -46,10 +47,10 @@ export async function loadSettings(file, fallback) {
     for (const key of ['root', 'title', 'template']) {
       if (typeof saved[key] === 'string') settings[key] = saved[key]
     }
-    for (const key of ['stripMarkdown', 'exactTitle']) {
+    for (const key of ['stripMarkdown', 'exactTitle', 'inlineSkill']) {
       if (typeof saved[key] === 'boolean') settings[key] = saved[key]
     }
-    if (['deepseek', 'chatgpt', 'doubao'].includes(saved.provider)) settings.provider = saved.provider
+    if (['deepseek', 'chatgpt', 'doubao', 'dsapi'].includes(saved.provider)) settings.provider = saved.provider
     if (['medium', 'low'].includes(saved.effort)) settings.effort = saved.effort
     // Older versions cached the absolute Downloads path, even for the default.
     const legacyDefault = path.join(fallback.root, SKILL_NAME)
@@ -93,6 +94,27 @@ export function makePrompt(template, title) {
   return variable.test(template)
     ? template.trim().replace(variable, () => title.trim())
     : `《${title.trim()}》\n\n${template.trim()}`
+}
+
+export async function makeWritingRequest({ template, skill, inlineSkill, effort }, title) {
+  const prompt = makePrompt(template, title)
+  await skillSize(skill).catch(() => {
+    throw new Error('Skill 文件为空或无法读取，请重新选择')
+  })
+  if (!inlineSkill) return { prompt, skill, effort }
+
+  const bytes = await readFile(skill).catch(() => {
+    throw new Error('无法读取 Skill 文件，请重新选择')
+  })
+  let content
+  try {
+    content = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/\r\n?/g, '\n')
+  } catch {
+    throw new Error('无法读取 Skill 内容，请将文件保存为 UTF-8 格式')
+  }
+  if (!content.trim()) throw new Error('Skill 文件内容为空，请重新选择')
+  // Substitute only in the template. Braces and Markdown in the Skill are literal text.
+  return { prompt: `${prompt}\n-\n${path.basename(skill)}\n\n${content}`, skill: null, effort }
 }
 
 export function dayLabel(date = new Date()) {

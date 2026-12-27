@@ -1,4 +1,4 @@
-import { app, BrowserWindow, WebContentsView, ipcMain, shell, dialog, session } from 'electron'
+import { app, BrowserWindow, WebContentsView, ipcMain, shell, dialog, session, safeStorage } from 'electron'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -11,7 +11,7 @@ import {
   history,
   openScript,
   saveScript,
-  makePrompt,
+  makeWritingRequest,
   dayLabel,
   DEFAULT_PROMPT,
   updateScript,
@@ -23,10 +23,11 @@ import {
 import { deepseek } from './deepseek.mjs'
 import { chatgpt } from './chatgpt.mjs'
 import { doubao } from './doubao.mjs'
+import { createDsApi } from './dsapi.mjs'
+import { createKeyStore } from './dsapi-key.mjs'
 import { formatManuscript } from './manuscript.mjs'
 
 const local = fileURLToPath(new URL('./ui/index.html', import.meta.url))
-const providers = { deepseek, chatgpt, doubao }
 export const partition = deepseek.partition
 
 function configureRemote(wc, provider) {
@@ -56,7 +57,14 @@ function configureRemote(wc, provider) {
   })
 }
 
-export async function createStudio({ downloads = app.getPath('downloads'), show = true } = {}) {
+export async function createStudio({
+  downloads = app.getPath('downloads'),
+  show = true,
+  apiFetch,
+  keyStore = createKeyStore(app.getPath('userData'), safeStorage),
+} = {}) {
+  const dsapi = createDsApi(keyStore, apiFetch)
+  const providers = { deepseek, chatgpt, doubao, dsapi }
   const config = path.join(app.getPath('userData'), 'writing.json')
   // Chromium's file input needs a real file, not a path inside app.asar.
   const builtIn = defaults(downloads, app.isPackaged ? process.resourcesPath : undefined)
@@ -88,6 +96,10 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
       if (!chat.isDestroyed()) chat.close()
     }
     provider = service
+    if (provider === dsapi) {
+      remote = view = chat = null
+      return
+    }
     remote = {
       partition: provider.partition,
       contextIsolation: true,
@@ -178,6 +190,7 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
   let loadingSince = Date.now()
   async function check() {
     if (
+      !chat ||
       closing ||
       checking ||
       switching ||
@@ -233,6 +246,11 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
   async function refresh() {
     const target = chat
     setAuth('checking')
+    if (provider === dsapi) {
+      const status = await dsapi.status()
+      if (provider === dsapi) setAuth(status)
+      return
+    }
     loadingSince = Date.now()
     try {
       await target.loadURL(provider.HOME)
@@ -242,6 +260,7 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
   }
   function login() {
     idle()
+    if (!chat) throw new Error(dsapi.LOGIN_REQUIRED)
     if (loginWindow) return loginWindow.focus()
     const popup = new BrowserWindow({
       parent: window,
@@ -271,6 +290,7 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
 
   async function logout() {
     idle()
+    if (!chat) throw new Error('请在「管理 API Key」中清除密钥')
     signingOut = true
     setAuth('checking')
     try {
@@ -322,7 +342,7 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
     if (!retry && pending) throw new Error('请先保存上次生成的文稿')
     const current = new AbortController()
     const snapshot = settings
-    const { skill, root, template, effort } = snapshot
+    const { root } = snapshot
     const { status, generate, LOGIN_REQUIRED } = provider
     if (!retry && loginWindow) throw new Error(LOGIN_REQUIRED)
     const titles = splitTitles(snapshot.title)
@@ -344,12 +364,9 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
       for (const [index, title] of titles.entries()) {
         current.signal.throwIfAborted()
         if (auth !== 'ready' || (await status(chat)) !== 'ready') throw new Error(LOGIN_REQUIRED)
-        const prompt = makePrompt(template, title)
+        const request = await makeWritingRequest(snapshot, title)
         const day = dayLabel()
         const project = await findProject(settings, title)
-        await skillSize(skill).catch(() => {
-          throw new Error('无法读取 Skill 文件，请重新选择')
-        })
         await checkRoot(root).catch(() => {
           throw new Error('工作目录不可写，请重新选择')
         })
@@ -358,8 +375,12 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
           next: project || (await plan(root, title, day)),
           progress: '正在准备',
         })
-        const markdown = await generate(chat, { prompt, skill, effort }, current.signal, (progress) =>
-          update({ progress }),
+        const markdown = await generate(
+          chat,
+          request,
+          current.signal,
+          (progress) => update({ progress }),
+          (apiText, apiUsage) => update({ apiText, apiUsage }),
         )
         current.signal.throwIfAborted()
         const content = formatManuscript(markdown, title, snapshot)
@@ -397,7 +418,14 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
       defaultPrompt: DEFAULT_PROMPT,
       pending,
     }),
-    edit: async ({ title, template, stripMarkdown, exactTitle, effort = settings.effort }) => {
+    edit: async ({
+      title,
+      template,
+      stripMarkdown,
+      exactTitle,
+      inlineSkill = settings.inlineSkill,
+      effort = settings.effort,
+    }) => {
       idle()
       if (pending) throw new Error('请先保存当前文稿')
       if (
@@ -405,10 +433,11 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
         typeof template !== 'string' ||
         typeof stripMarkdown !== 'boolean' ||
         typeof exactTitle !== 'boolean' ||
+        typeof inlineSkill !== 'boolean' ||
         !['medium', 'low'].includes(effort)
       )
         throw new Error('输入无效')
-      await persist({ title, template, stripMarkdown, exactTitle, effort })
+      await persist({ title, template, stripMarkdown, exactTitle, inlineSkill, effort })
     },
     plan: (title) => overview(title),
     reserve,
@@ -460,6 +489,17 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
       return overview()
     },
     selectProvider,
+    setApiKey: async (input) => {
+      idle()
+      if (provider !== dsapi) throw new Error('请先切换到 DSAPI')
+      signingOut = true
+      try {
+        await keyStore.set(input)
+        setAuth(await dsapi.status())
+      } finally {
+        signingOut = false
+      }
+    },
     login,
     logout,
     refresh: () => {
@@ -467,6 +507,7 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
       return refresh()
     },
     bounds: (rect) => {
+      if (!view) return
       if (rect) {
         const { x, y, width, height } = rect
         if (![x, y, width, height].every((v) => Number.isInteger(v) && v >= 0)) return
@@ -479,7 +520,7 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
     cancel: async () => {
       if (!task || pending) return
       task.abort()
-      await provider.runPage(chat, 'stop').catch(() => {})
+      if (chat) await provider.runPage(chat, 'stop').catch(() => {})
     },
     history: () => history(settings.root),
     read: (name) => openScript(settings.root, name),
@@ -536,7 +577,7 @@ export async function createStudio({ downloads = app.getPath('downloads'), show 
   window.on('closed', () => {
     clearInterval(timer)
     for (const key of Object.keys(handlers)) ipcMain.removeHandler('studio:' + key)
-    if (!chat.isDestroyed()) chat.close()
+    if (chat && !chat.isDestroyed()) chat.close()
   })
   await window.loadFile(local)
   if (show) window.show()

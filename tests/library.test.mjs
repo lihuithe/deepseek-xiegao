@@ -15,6 +15,7 @@ import {
   openScript,
   saveScript,
   makePrompt,
+  makeWritingRequest,
   saveSettings,
   loadSettings,
 } from '../app/library.mjs'
@@ -64,6 +65,40 @@ test('literal titles, fallback title placement, and saved preferences', async (t
   const custom = { ...original, template: '口播 {{标题}}', title: '新闻', skill: '/custom/new.md' }
   await saveSettings(file, custom)
   assert.deepEqual(await loadSettings(file, original), custom)
+})
+
+test('inline Skill appends the filename and literal Markdown once, and reads each new version', async (t) => {
+  const root = await directory(t)
+  const skill = join(root, '写稿版.md')
+  const template = '《{{标题}}》\n\n请改写《{{标题}}》'
+  const settings = { ...defaults(root), skill, template }
+  const source = '## 写稿要求\n\n{字数}、{{标题}}、$&、**原文**\n'
+  await writeFile(skill, '\ufeff' + source.replaceAll('\n', '\r\n'))
+  const prompt = '《选题》\n\n请改写《选题》'
+  assert.equal(settings.inlineSkill, false)
+  assert.deepEqual(await makeWritingRequest(settings, '选题'), { prompt, skill, effort: 'medium' })
+  settings.inlineSkill = true
+  const config = join(root, 'writing.json')
+  await saveSettings(config, settings)
+  assert.deepEqual(await loadSettings(config, defaults(root)), settings)
+  assert.deepEqual(await makeWritingRequest(settings, '选题'), {
+    prompt: prompt + '\n-\n写稿版.md\n\n' + source,
+    skill: null,
+    effort: 'medium',
+  })
+  await writeFile(skill, '更新的要求')
+  assert.equal(
+    (await makeWritingRequest(settings, '下一篇')).prompt,
+    '《下一篇》\n\n请改写《下一篇》\n-\n写稿版.md\n\n更新的要求',
+  )
+  assert.equal(settings.template, template)
+  assert.ok(!(await readFile(config, 'utf8')).includes('写稿要求'))
+  await writeFile(skill, '\r\n   ')
+  await assert.rejects(makeWritingRequest(settings, '选题'), /为空/)
+  await writeFile(skill, Uint8Array.of(0xff))
+  await assert.rejects(makeWritingRequest(settings, '选题'), /UTF-8/)
+  await rm(skill)
+  await assert.rejects(makeWritingRequest(settings, '选题'), /无法读取/)
 })
 
 test('turns response HTML into Markdown without search badges or buttons', () => {

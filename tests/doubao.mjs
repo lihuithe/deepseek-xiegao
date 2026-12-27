@@ -65,7 +65,7 @@ input.onchange=async()=>{
 send.onclick=()=>{
   const log=JSON.parse(localStorage.getItem('sent') || '[]')
   const prompt=editor.innerText
-  log.push({prompt,selected:selected(),file:window.upload,ready:window.readyBeforeUpload,stage:stage.textContent,switches,sidebar:sidebar.ariaLabel})
+  log.push({prompt,selected:selected(),file:window.upload,ready:window.readyBeforeUpload,stage:window.stage?.textContent,switches,sidebar:sidebar.ariaLabel})
   localStorage.setItem('sent',JSON.stringify(log))
   history.pushState(null,'','/chat/local_draft')
   list.innerHTML='<div data-testid="send_message"><div data-testid="message_text_content"></div></div><div data-testid="receive_message" id="answer"><div data-testid="message_thinking"><div data-testid="message_text_content">忽略思考</div></div><div data-testid="message_text_content" data-streaming="true" id="body">半截</div><div data-testid="message_action_bar"><button data-testid="message_action_copy">复制</button></div><div data-testid="suggest_message_list"><div data-testid="message_text_content">推荐</div></div></div>'
@@ -110,12 +110,13 @@ async function test() {
     }),
   )
   let signedIn = false
+  let content = page
   const ds = session.fromPartition(partition)
   await ds.cookies.set({ url: 'https://chat.deepseek.com/', name: 'fixture', value: '1' })
   session.fromPartition(doubao.partition).protocol.handle(
     'https',
     () =>
-      new Response('<!doctype html><meta charset="utf-8">' + (signedIn ? page : guest), {
+      new Response('<!doctype html><meta charset="utf-8">' + (signedIn ? content : guest), {
         headers: { 'content-type': 'text/html' },
       }),
   )
@@ -170,6 +171,54 @@ async function test() {
     )
   }
   assert.equal((await readdir(root)).length, 2)
+  const fullText = '## **写稿要求**\n{{标题}} 保持原样 <b>文本</b> & 符号\n\n' + '这是测试内容。'.repeat(600)
+  await writeFile(skill, fullText)
+  // Doubao can render Markdown in the sent bubble, collapse long prompts and
+  // re-render the message while the temporary conversation is being assigned.
+  content = page
+    .replace('</script>', 'document.querySelectorAll("input").forEach(el=>el.remove())</script>')
+    .replace(
+      "list.querySelector('[data-testid=message_text_content]').innerText=prompt",
+      `
+      const bubble = list.querySelector('[data-testid=message_text_content]')
+      bubble.innerText = prompt.slice(0, 50)
+      setTimeout(() => {
+        bubble.innerText = prompt
+        bubble.innerHTML = bubble.innerHTML.replace('**写稿要求**', '<strong>写稿要求</strong>')
+        bubble.insertAdjacentHTML('beforeend', '<button>展开全部</button>')
+      }, 1150)
+    `,
+    )
+  await ui('$("title").value="第三篇\\n第四篇"; $("inlineSkill").click()')
+  await ui('$("generate").click()')
+  await until(() => ui('busy && $("inlineSkill").disabled'))
+  await until(() => ui('!busy'))
+  const inline = await web('JSON.parse(localStorage.getItem("sent")).slice(2)')
+  assert.equal(inline.length, 2, await ui('$("message").textContent'))
+  for (const [i, title] of ['第三篇', '第四篇'].entries()) {
+    assert.equal(inline[i].prompt, '《' + title + '》\n写稿\n-\n本地附件.md\n\n' + fullText)
+    assert.equal(inline[i].selected, true)
+    assert.equal(inline[i].file, undefined)
+    assert.equal(inline[i].stage, undefined)
+  }
+  assert.equal((await readdir(root)).length, 4)
+  const checkReply = (prompt) => doubao.runPage(studio.chat, 'output', { prompt, keys: [] })
+  const expected = inline.at(-1).prompt
+  await web(
+    `document.querySelector('#body').insertAdjacentHTML('beforeend','<span data-message-reference="search">来源网站</span>')`,
+  )
+  const { html } = await checkReply(expected)
+  assert.ok(html?.includes('完整正文'))
+  assert.ok(!html.includes('来源网站'))
+  assert.equal(await web('list.querySelector("strong").textContent'), '写稿要求')
+  const other = await checkReply(expected.replace('第四篇', '第五篇'))
+  assert.ok(!other.html && other.unmatched)
+  content = page.replace('</script>', 'editor.oninput = () => editor.innerText="被截断"</script>')
+  await ui('start()')
+  assert.match(await ui('$("message").textContent'), /完整提示词/)
+  assert.equal(await web('JSON.parse(localStorage.getItem("sent")).length'), 4)
+  assert.equal(await web('window.upload'), undefined)
+  console.log('✓ 豆包长文本逐篇拼接，输入被截断时不发送、不回退到上传')
   await ui('api.logout()')
   assert.equal((await ds.cookies.get({ name: 'fixture' })).length, 1)
   assert.equal(await ui('state.auth'), 'login')

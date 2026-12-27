@@ -169,6 +169,18 @@ async function test() {
   assert.equal(await web('window.stopped'), true)
   assert.equal(await web('JSON.parse(localStorage.getItem("log")).length'), 4)
   assert.equal(await ui('$("title").value'), '取消本篇\n不发送下一篇')
+  page = fixture.replace('</script>', 'document.querySelectorAll("input").forEach(el=>el.remove())</script>')
+  await ui('$("title").value="纯文本"; $("inlineSkill").click()')
+  await ui('start()')
+  assert.deepEqual(await web('JSON.parse(localStorage.getItem("log"))[4]'), [
+    '6.3 Astra 轻度',
+    '《纯文本》\n正文\n-\ntest_Skill.md\n\n本地测试文件',
+    null,
+    false,
+  ])
+  assert.equal(await ui('current.name'), dayLabel() + '4-纯文本')
+  await ui('$("title").value="取消本篇\\n不发送下一篇";$("inlineSkill").click()')
+  console.log('✓ ChatGPT 在无文件控件时保留模型设置并发送 Skill 全文')
   await ui('api.logout()')
   assert.equal((await ds.cookies.get({ name: 'ds' })).length, 1)
   await ui('api.selectProvider("deepseek")')

@@ -36,3 +36,5 @@ GPUCache/
 Crashpad/
 *.sqlite*
 *.ldb
+
+dsapi.key.*
